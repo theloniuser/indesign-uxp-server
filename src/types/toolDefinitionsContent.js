@@ -2,6 +2,7 @@
  * Content tool definitions for InDesign MCP Server
  * Text, graphics, styling, and content management functionality
  */
+import { targetSchemaProperties } from '../utils/targetUtils.js';
 
 export const contentToolDefinitions = [
     // =================== TEXT MANAGEMENT ===================
@@ -29,18 +30,19 @@ export const contentToolDefinitions = [
     },
     {
         name: 'edit_text_frame',
-        description: 'Edit an existing text frame',
+        description: 'Edit an existing text frame, chosen by itemId or by pageIndex + frameIndex',
         inputSchema: {
             type: 'object',
             properties: {
-                frameIndex: { type: 'number', description: 'Index of the text frame to edit' },
+                ...targetSchemaProperties,
+                frameIndex: { type: 'integer', description: 'Index (0-based) of the text frame among the top-level text frames on the page at pageIndex, in stacking order (frontmost first). Prefer itemId: indexes change when items are added or moved', default: 0 },
                 content: { type: 'string', description: 'New text content' },
                 fontSize: { type: 'number', description: 'Font size in points' },
                 fontName: { type: 'string', description: 'Font name' },
                 textColor: { type: 'string', description: 'Text color (RGB hex or name)' },
                 alignment: { type: 'string', enum: ['LEFT', 'CENTER', 'RIGHT', 'JUSTIFY'] },
             },
-            required: ['frameIndex'],
+            required: [],
         },
     },
     {
@@ -78,11 +80,12 @@ export const contentToolDefinitions = [
     },
     {
         name: 'populate_table',
-        description: 'Populate a table with data',
+        description: 'Populate a table with data. The table is found by tableIndex among the tables of the text frame given by itemId, or of all top-level text frames on the page at pageIndex',
         inputSchema: {
             type: 'object',
             properties: {
-                tableIndex: { type: 'number', description: 'Table index', default: 0 },
+                ...targetSchemaProperties,
+                tableIndex: { type: 'integer', description: 'Table index (0-based), counting every table of every frame in frame order', default: 0 },
                 data: { type: 'array', description: 'Array of arrays containing table data' },
                 startRow: { type: 'number', description: 'Starting row index', default: 0 },
                 startColumn: { type: 'number', description: 'Starting column index', default: 0 },
@@ -220,24 +223,26 @@ export const contentToolDefinitions = [
     },
     {
         name: 'apply_object_style',
-        description: 'Apply an object style to a page item',
+        description: 'Apply an object style to a page item, chosen by itemId or by pageIndex + itemType + itemIndex',
         inputSchema: {
             type: 'object',
             properties: {
                 styleName: { type: 'string', description: 'Object style name' },
-                itemType: { type: 'string', enum: ['rectangle', 'ellipse', 'polygon'], default: 'rectangle' },
-                itemIndex: { type: 'number', description: 'Item index', default: 0 },
+                ...targetSchemaProperties,
+                itemType: { type: 'string', enum: ['rectangle', 'ellipse', 'polygon', 'textFrame'], default: 'rectangle', description: 'Kind of item; with itemId the item must be of this kind' },
+                itemIndex: { type: 'integer', description: 'Index (0-based) of the item among the top-level items of that type on the page at pageIndex, in stacking order (frontmost first). Prefer itemId: indexes change when items are added or moved', default: 0 },
             },
             required: ['styleName'],
         },
     },
     {
         name: 'get_image_info',
-        description: 'Get detailed information about an image',
+        description: 'Get detailed information about a placed image, chosen by itemId (of the image or of its frame) or by pageIndex + itemIndex',
         inputSchema: {
             type: 'object',
             properties: {
-                itemIndex: { type: 'number', description: 'Image index', default: 0 },
+                ...targetSchemaProperties,
+                itemIndex: { type: 'integer', description: 'Index (0-based) of the image among all images on the page at pageIndex, including those in groups. Prefer itemId', default: 0 },
             },
         },
     },
@@ -280,24 +285,26 @@ export const contentToolDefinitions = [
     },
     {
         name: 'apply_paragraph_style',
-        description: 'Apply a paragraph style to text',
+        description: 'Apply a paragraph style to the first paragraph of a text frame, chosen by itemId or by pageIndex + frameIndex',
         inputSchema: {
             type: 'object',
             properties: {
                 styleName: { type: 'string', description: 'Paragraph style name' },
-                frameIndex: { type: 'number', description: 'Text frame index' },
+                ...targetSchemaProperties,
+                frameIndex: { type: 'integer', description: 'Index (0-based) of the text frame among the top-level text frames on the page at pageIndex, in stacking order (frontmost first). Prefer itemId: indexes change when items are added or moved', default: 0 },
             },
-            required: ['styleName', 'frameIndex'],
+            required: ['styleName'],
         },
     },
     {
         name: 'apply_character_style',
-        description: 'Apply a character style to a character range of a text frame on the first page',
+        description: 'Apply a character style to a character range of a text frame, chosen by itemId or by pageIndex + frameIndex',
         inputSchema: {
             type: 'object',
             properties: {
                 styleName: { type: 'string', description: 'Character style name' },
-                frameIndex: { type: 'number', description: 'Text frame index (0-based) on the first page', default: 0 },
+                ...targetSchemaProperties,
+                frameIndex: { type: 'integer', description: 'Index (0-based) of the text frame among the top-level text frames on the page at pageIndex, in stacking order (frontmost first). Prefer itemId: indexes change when items are added or moved', default: 0 },
                 startIndex: { type: 'number', description: 'First character index (0-based)', default: 0 },
                 endIndex: { type: 'number', description: 'Last character index, inclusive; -1 styles the whole text (startIndex ignored)', default: -1 },
             },
@@ -338,13 +345,14 @@ export const contentToolDefinitions = [
     },
     {
         name: 'apply_color',
-        description: 'Apply a color swatch as fill to an object on the first page',
+        description: 'Apply a color swatch as fill to an object (or to the text of a text frame), chosen by itemId or by pageIndex + frameIndex',
         inputSchema: {
             type: 'object',
             properties: {
                 colorName: { type: 'string', description: 'Color swatch name' },
                 targetType: { type: 'string', enum: ['text', 'rectangle', 'ellipse'], default: 'text', description: 'text colors the text of a text frame' },
-                frameIndex: { type: 'number', description: 'Index (0-based) of the target among that object type on the first page', default: 0 },
+                ...targetSchemaProperties,
+                frameIndex: { type: 'integer', description: 'Index (0-based) of the target among the top-level objects of that type on the page at pageIndex, in stacking order (frontmost first). Prefer itemId: indexes change when items are added or moved', default: 0 },
             },
             required: ['colorName'],
         },

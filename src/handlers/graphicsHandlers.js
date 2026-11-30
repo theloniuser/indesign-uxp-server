@@ -6,6 +6,7 @@ import { formatResponse, formatErrorResponse, escapeJsxString } from '../utils/s
 import { sessionManager } from '../core/sessionManager.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { mmToPt, withPointsUnitsSnippet } from '../utils/geometryUtils.js';
+import { pageSnippet, pageItemSnippet, itemByIdSnippet, itemLocationExpr } from '../utils/targetUtils.js';
 
 export class GraphicsHandlers {
     /**
@@ -450,41 +451,37 @@ export class GraphicsHandlers {
         const {
             styleName,
             itemType = 'rectangle',
-            itemIndex = 0
+            itemIndex = 0,
+            pageIndex = 0,
+            itemId
         } = args;
+
+        const targets = {
+            rectangle: { collection: 'rectangles', types: ['Rectangle'], label: 'rectangle' },
+            ellipse: { collection: 'ovals', types: ['Oval'], label: 'ellipse' },
+            polygon: { collection: 'polygons', types: ['Polygon'], label: 'polygon' },
+            textFrame: { collection: 'textFrames', types: ['TextFrame'], label: 'text frame' },
+        };
+        const target = targets[itemType];
+        if (!target) {
+            return formatErrorResponse('Invalid item type. Use: rectangle, ellipse, polygon, or textFrame', "Apply Object Style");
+        }
 
         const code = `
             if (app.documents.length === 0) {
                 return { success: false, error: 'No document open' };
             }
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
+            ${pageItemSnippet('item', { itemId, pageIndex, index: itemIndex, ...target })}
 
             try {
                 const objectStyle = doc.objectStyles.itemByName(${JSON.stringify(styleName)});
                 if (!objectStyle.isValid) {
-                    return { success: false, error: "Object style '${styleName}' not found" };
-                }
-
-                let item;
-                const type = ${JSON.stringify(itemType)};
-                const idx = ${itemIndex};
-
-                if (type === 'rectangle') {
-                    if (idx >= page.rectangles.length) return { success: false, error: 'Rectangle index out of range' };
-                    item = page.rectangles.item(idx);
-                } else if (type === 'ellipse') {
-                    if (idx >= page.ovals.length) return { success: false, error: 'Ellipse index out of range' };
-                    item = page.ovals.item(idx);
-                } else if (type === 'polygon') {
-                    if (idx >= page.polygons.length) return { success: false, error: 'Polygon index out of range' };
-                    item = page.polygons.item(idx);
-                } else {
-                    return { success: false, error: 'Invalid item type. Use: rectangle, ellipse, or polygon' };
+                    return { success: false, error: 'Object style not found: ' + ${JSON.stringify(styleName)} };
                 }
 
                 item.appliedObjectStyle = objectStyle;
-                return { success: true };
+                return { success: true, ...${itemLocationExpr('item')} };
             } catch(e) {
                 return { success: false, error: 'Error applying object style: ' + e.message };
             }
@@ -492,7 +489,7 @@ export class GraphicsHandlers {
 
         const result = await ScriptExecutor.executeViaUXP(code);
         return result?.success ?
-            formatResponse(`Object style '${styleName}' applied successfully`, "Apply Object Style") :
+            formatResponse(`Object style '${styleName}' applied to item ${result.itemId} (page ${result.pageName ?? 'none'})`, "Apply Object Style") :
             formatErrorResponse(result?.error || 'Failed to apply object style', "Apply Object Style");
     }
 
@@ -500,27 +497,40 @@ export class GraphicsHandlers {
      * Get image information
      */
     static async getImageInfo(args) {
-        const { itemIndex = 0 } = args;
+        const { itemIndex = 0, pageIndex = 0, itemId } = args;
 
         const code = `
             if (app.documents.length === 0) {
                 return { success: false, error: 'No document open' };
             }
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
+            ${itemId !== undefined && itemId !== null ? `
+            ${itemByIdSnippet('found', itemId)}
+            // Accept the ID of the graphic itself or of the frame that holds it.
+            let graphic = null;
+            let idx = 0;
+            const containers = ['Rectangle', 'Oval', 'Polygon', 'GraphicLine', 'TextFrame', 'Group'];
+            if (!containers.includes(found.constructorName)) {
+                graphic = found;
+            } else {
+                const inner = found.allGraphics;
+                if (!inner || inner.length === 0) return { success: false, error: 'itemId ' + _itemId + ' (' + found.constructorName + ') holds no image' };
+                graphic = inner[0];
+            }
+            ` : `
+            ${pageSnippet(pageIndex)}
+            const allGraphics = page.allGraphics;
+            if (!allGraphics || allGraphics.length === 0) {
+                return { success: false, error: 'No images found on page index ' + _pageIndex };
+            }
+            const idx = ${JSON.stringify(itemIndex)};
+            if (!Number.isInteger(idx) || idx < 0 || idx >= allGraphics.length) {
+                return { success: false, error: 'Image index ' + idx + ' not found. Images on page index ' + _pageIndex + ': ' + allGraphics.length };
+            }
+            const graphic = allGraphics[idx];
+            `}
 
             try {
-                const allGraphics = page.allGraphics;
-                if (!allGraphics || allGraphics.length === 0) {
-                    return { success: false, error: 'No images found on page' };
-                }
-
-                const idx = ${itemIndex};
-                if (idx >= allGraphics.length) {
-                    return { success: false, error: 'Image index ' + idx + ' not found. Total images: ' + allGraphics.length };
-                }
-
-                const graphic = allGraphics[idx];
                 let filePath = '';
                 let fileName = '';
                 let linkStatus = '';
@@ -533,6 +543,8 @@ export class GraphicsHandlers {
                 return {
                     success: true,
                     index: idx,
+                    ...${itemLocationExpr('graphic')},
+                    frameId: (() => { try { return graphic.parent ? graphic.parent.id : null; } catch (e) { return null; } })(),
                     filePath: filePath,
                     fileName: fileName,
                     linkStatus: linkStatus,
@@ -551,7 +563,7 @@ export class GraphicsHandlers {
         if (result?.success) {
             const lines = [
                 '=== IMAGE INFORMATION ===',
-                `Image ${result.index}:`,
+                `Image ${result.index} (itemId ${result.itemId}, frame ${result.frameId ?? 'none'}, page ${result.pageName ?? 'none'}):`,
                 `  File Path: ${result.filePath}`,
                 `  File Name: ${result.fileName}`,
                 `  Link Status: ${result.linkStatus}`,

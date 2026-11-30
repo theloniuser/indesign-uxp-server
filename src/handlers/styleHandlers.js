@@ -5,6 +5,7 @@ import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { sessionManager } from '../core/sessionManager.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
+import { pageItemSnippet, itemLocationExpr } from '../utils/targetUtils.js';
 
 export class StyleHandlers {
     /**
@@ -112,18 +113,16 @@ export class StyleHandlers {
      * Apply a paragraph style to text
      */
     static async applyParagraphStyle(args) {
-        const { styleName, frameIndex = 0 } = args;
+        const { styleName, frameIndex = 0, pageIndex = 0, itemId } = args;
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
-            if (${frameIndex} >= page.textFrames.length) return { success: false, error: 'Text frame index out of range' };
-            const textFrame = page.textFrames.item(${frameIndex});
+            ${pageItemSnippet('textFrame', { itemId, pageIndex, index: frameIndex, collection: 'textFrames', types: ['TextFrame'], label: 'text frame' })}
             const style = doc.paragraphStyles.itemByName(${JSON.stringify(styleName)});
             if (!style.isValid) return { success: false, error: 'Paragraph style not found: ' + ${JSON.stringify(styleName)} };
             textFrame.paragraphs.item(0).appliedParagraphStyle = style;
-            return { success: true, styleName: ${JSON.stringify(styleName)} };
+            return { success: true, styleName: ${JSON.stringify(styleName)}, ...${itemLocationExpr('textFrame')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -136,22 +135,23 @@ export class StyleHandlers {
      * Apply a character style to text
      */
     static async applyCharacterStyle(args) {
-        const { styleName, frameIndex = 0, startIndex = 0, endIndex = -1 } = args;
+        const { styleName, frameIndex = 0, pageIndex = 0, itemId, startIndex = 0, endIndex = -1 } = args;
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
-            if (${frameIndex} >= page.textFrames.length) return { success: false, error: 'Text frame index out of range' };
-            const textFrame = page.textFrames.item(${frameIndex});
+            ${pageItemSnippet('textFrame', { itemId, pageIndex, index: frameIndex, collection: 'textFrames', types: ['TextFrame'], label: 'text frame' })}
             const style = doc.characterStyles.itemByName(${JSON.stringify(styleName)});
             if (!style.isValid) return { success: false, error: 'Character style not found: ' + ${JSON.stringify(styleName)} };
-            if (${endIndex} === -1) {
+            const startIndex = ${JSON.stringify(startIndex)};
+            const endIndex = ${JSON.stringify(endIndex)};
+            if (!Number.isInteger(startIndex) || !Number.isInteger(endIndex)) return { success: false, error: 'startIndex and endIndex must be integers' };
+            if (endIndex === -1) {
                 textFrame.texts.item(0).appliedCharacterStyle = style;
             } else {
-                textFrame.texts.item(0).characters.itemByRange(${startIndex}, ${endIndex}).appliedCharacterStyle = style;
+                textFrame.texts.item(0).characters.itemByRange(startIndex, endIndex).appliedCharacterStyle = style;
             }
-            return { success: true, styleName: ${JSON.stringify(styleName)} };
+            return { success: true, styleName: ${JSON.stringify(styleName)}, ...${itemLocationExpr('textFrame')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -304,28 +304,30 @@ export class StyleHandlers {
      * Apply a color to text or graphics
      */
     static async applyColor(args) {
-        const { colorName, targetType = 'text', frameIndex = 0 } = args;
+        const { colorName, targetType = 'text', frameIndex = 0, pageIndex = 0, itemId } = args;
+
+        const targets = {
+            text: { collection: 'textFrames', types: ['TextFrame'], label: 'text frame' },
+            rectangle: { collection: 'rectangles', types: ['Rectangle'], label: 'rectangle' },
+            ellipse: { collection: 'ovals', types: ['Oval'], label: 'ellipse' },
+        };
+        const target = targets[targetType];
+        if (!target) {
+            return formatErrorResponse('Invalid target type. Use: text, rectangle, or ellipse', "Apply Color");
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
+            ${pageItemSnippet('item', { itemId, pageIndex, index: frameIndex, ...target })}
             const color = doc.colors.itemByName(${JSON.stringify(colorName)});
             if (!color.isValid) return { success: false, error: 'Color not found: ' + ${JSON.stringify(colorName)} };
-            const target = ${JSON.stringify(targetType)};
-            if (target === 'text') {
-                if (${frameIndex} >= page.textFrames.length) return { success: false, error: 'Text frame index out of range' };
-                page.textFrames.item(${frameIndex}).texts.item(0).fillColor = color;
-            } else if (target === 'rectangle') {
-                if (${frameIndex} >= page.rectangles.length) return { success: false, error: 'Rectangle index out of range' };
-                page.rectangles.item(${frameIndex}).fillColor = color;
-            } else if (target === 'ellipse') {
-                if (${frameIndex} >= page.ovals.length) return { success: false, error: 'Ellipse index out of range' };
-                page.ovals.item(${frameIndex}).fillColor = color;
+            if (${JSON.stringify(targetType)} === 'text') {
+                item.texts.item(0).fillColor = color;
             } else {
-                return { success: false, error: 'Invalid target type. Use: text, rectangle, or ellipse' };
+                item.fillColor = color;
             }
-            return { success: true, colorName: ${JSON.stringify(colorName)}, targetType: target, frameIndex: ${frameIndex} };
+            return { success: true, colorName: ${JSON.stringify(colorName)}, targetType: ${JSON.stringify(targetType)}, ...${itemLocationExpr('item')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
