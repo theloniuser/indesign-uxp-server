@@ -22,6 +22,9 @@ const files = readdirSync(here).filter(f => f.endsWith('.test.js') && (!filter |
 const client = await startServer();
 let passed = 0, failed = 0;
 try {
+    // Fails the run if the server cannot start or list its tools (also without InDesign).
+    const { tools } = await client.listTools();
+    console.log(`MCP server started: ${tools.length} tools`);
     // The server starts or reuses the bridge; the plugin reconnects within a few seconds.
     let ready = false;
     for (let i = 0; i < 20 && !ready; i++) {
