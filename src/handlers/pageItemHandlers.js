@@ -132,7 +132,10 @@ export class PageItemHandlers {
      * Set page item properties
      */
     static async setPageItemProperties(args) {
-        const { pageIndex, itemIndex, itemId, fillColor, strokeColor, strokeWeight, visible, locked } = args;
+        const { pageIndex, itemIndex, itemId, fillColor, strokeColor, strokeWeight, visible, locked, layerName } = args;
+        if (layerName !== undefined && (typeof layerName !== 'string' || !layerName)) {
+            return formatErrorResponse('layerName must be the name of a layer', "Set Page Item Properties");
+        }
         let weight = null;
         if (strokeWeight !== undefined && strokeWeight !== null) {
             const w = strokeWeightValue(strokeWeight);
@@ -150,6 +153,10 @@ export class PageItemHandlers {
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
+            ${layerName !== undefined ? `
+            const _layer = doc.layers.itemByName(${JSON.stringify(layerName)});
+            if (!_layer.isValid) return { success: false, error: 'Layer not found: ' + ${JSON.stringify(layerName)} };
+            if (item.parent.constructorName === 'Group') return { success: false, error: 'The item is inside a group, which sits on one layer: move the group, itemId ' + item.parent.id };` : ''}
             ${fillColor != null ? colorResolverSnippet('_fillColor', fillColor) : ''}
             ${fillColor != null ? `if (!_fillColor) return { success: false, error: 'Fill color not found: ' + ${JSON.stringify(fillColor)} };` : ''}
             ${strokeColor != null && !strokeNone ? `${colorResolverSnippet('_strokeColor', strokeColor)}
@@ -169,8 +176,9 @@ export class PageItemHandlers {
             ${typeof visible === 'boolean' ? `try { item.visible = ${visible}; } catch (e) { _failed.push('visible: ' + e.message); }` : ''}
             // InDesign refuses locked on items inside a group: lock the group instead.
             ${typeof locked === 'boolean' ? `try { item.locked = ${locked}; } catch (e) { _failed.push('locked: ' + e.message + (item.parent.constructorName === 'Group' ? ' (the item is inside a group: lock the group, itemId ' + item.parent.id + ')' : '')); }` : ''}
+            ${layerName !== undefined ? `try { item.itemLayer = _layer; } catch (e) { _failed.push('layerName: ' + e.message); }` : ''}
             if (_failed.length) return { success: false, error: 'Not applied: ' + _failed.join('; ') };
-            return { success: true, ...${itemLocationExpr('item')} };
+            return { success: true, ...${itemLocationExpr('item')}, layer: item.itemLayer.name };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);

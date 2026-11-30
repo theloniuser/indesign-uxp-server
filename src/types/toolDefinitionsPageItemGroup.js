@@ -117,6 +117,10 @@ export const pageItemGroupToolDefinitions = [
                 locked: {
                     type: 'boolean',
                     description: 'Whether the item is locked'
+                },
+                layerName: {
+                    type: 'string',
+                    description: 'Move the item to this layer (not possible for an item inside a group: move the group)'
                 }
             },
             required: []

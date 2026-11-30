@@ -11,6 +11,7 @@ import {
     ExportHandlers,
     GraphicsHandlers,
     GroupHandlers,
+    LayerHandlers,
     HelpHandlers,
     MasterSpreadHandlers,
     PageHandlers,
@@ -87,8 +88,10 @@ export class InDesignMCPServer {
             case 'find_text_in_document': return await DocumentHandlers.findTextInDocument(args);
 
             // Document Layers & Organization
-            case 'get_document_layers': return await DocumentHandlers.getDocumentLayers(args);
-            case 'organize_document_layers': return await DocumentHandlers.organizeDocumentLayers(args);
+            case 'get_document_layers': return await LayerHandlers.getDocumentLayers(args);
+            case 'organize_document_layers': return await LayerHandlers.organizeDocumentLayers(args);
+            case 'create_layer': return await LayerHandlers.createLayer(args);
+            case 'set_layer_properties': return await LayerHandlers.setLayerProperties(args);
 
             // Document Hyperlinks & Interactivity
             case 'get_document_hyperlinks': return await DocumentHandlers.getDocumentHyperlinks(args);

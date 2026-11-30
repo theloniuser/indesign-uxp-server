@@ -195,31 +195,6 @@ export const documentToolDefinitions = [
         },
     },
 
-    // =================== DOCUMENT LAYERS & ORGANIZATION ===================
-    {
-        name: 'get_document_layers',
-        description: 'Get all layers in the document',
-        inputSchema: {
-            type: 'object',
-            properties: {
-                includeHidden: { type: 'boolean', description: 'Include hidden layers', default: true },
-                includeLocked: { type: 'boolean', description: 'Include locked layers', default: true },
-            },
-        },
-    },
-    {
-        name: 'organize_document_layers',
-        description: 'Organize and clean up document layers',
-        inputSchema: {
-            type: 'object',
-            properties: {
-                deleteEmptyLayers: { type: 'boolean', description: 'Delete empty layers', default: false },
-                mergeSimilarLayers: { type: 'boolean', description: 'Merge layers with similar names', default: false },
-                sortLayers: { type: 'boolean', description: 'Sort layers alphabetically', default: false },
-            },
-        },
-    },
-
     // =================== DOCUMENT HYPERLINKS & INTERACTIVITY ===================
     {
         name: 'get_document_hyperlinks',

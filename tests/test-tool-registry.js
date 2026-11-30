@@ -43,7 +43,6 @@ const ACCEPTED_ALIASES = {
 const KNOWN_IGNORED = {
     get_document_stories: ['includeOverset'],
     find_text_in_document: ['useRegex'],
-    organize_document_layers: ['mergeSimilarLayers'],
     create_document_hyperlink: ['sourceText', 'linkType', 'pageIndex'],
     create_document_section: ['startNumber'],
     export_document_xml: ['includeImages', 'includeStyles'],
