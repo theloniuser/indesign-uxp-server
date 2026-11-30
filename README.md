@@ -180,7 +180,7 @@ Current status: **27/27 passing** across all handler categories.
 `create_group` `create_group_from_items` `ungroup` `get_group_info` `add_item_to_group` `remove_item_from_group` `list_groups` `set_group_properties`
 
 ### Master Spreads
-`create_master_spread` `list_master_spreads` `delete_master_spread` `duplicate_master_spread` `apply_master_spread` `get_master_spread_info` `create_master_text_frame` `create_master_rectangle` `create_master_guides`
+`create_master_spread` `list_master_spreads` `delete_master_spread` `duplicate_master_spread` `apply_master_spread` `get_master_spread_info` `create_master_text_frame` `create_master_rectangle` `create_master_guides` `get_page_master_items` `override_master_items` `remove_master_overrides`
 
 ### Export & Output
 `export_pdf` `export_images` `package_document`

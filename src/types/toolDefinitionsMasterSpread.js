@@ -134,4 +134,36 @@ export const masterSpreadToolDefinitions = [
             required: ['masterIndex'],
         },
     },
+    {
+        name: 'get_page_master_items',
+        description: 'List the master items shown on a page (with their master item IDs, type, text and bounds) and the items on the page that are overrides of master items',
+        inputSchema: {
+            type: 'object',
+            properties: { pageIndex: { type: 'integer', description: 'Page index, 0-based over the document', default: 0 } },
+        },
+    },
+    {
+        name: 'override_master_items',
+        description: 'Override master items on a page: make local, editable copies (e.g. to change a running head on one page). detach also cuts the copies loose from the master, so later master changes no longer reach them.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                pageIndex: { type: 'integer', description: 'Page index, 0-based over the document', default: 0 },
+                masterItemIds: { type: 'array', items: { type: 'integer' }, description: 'Master items to override (IDs from get_page_master_items); default all master items shown on the page' },
+                detach: { type: 'boolean', description: 'Detach the copies from the master', default: false },
+            },
+        },
+    },
+    {
+        name: 'remove_master_overrides',
+        description: 'Remove overrides on a page: delete the local copies so the master items show again. Local changes to those copies are lost, so give itemIds or all: true. Detached items cannot be restored.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                pageIndex: { type: 'integer', description: 'Page index, 0-based over the document', default: 0 },
+                itemIds: { type: 'array', items: { type: 'integer' }, description: 'Overridden items to restore (IDs from get_page_master_items)' },
+                all: { type: 'boolean', description: 'Restore every overridden master item on the page', default: false },
+            },
+        },
+    },
 ]; 

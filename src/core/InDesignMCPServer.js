@@ -191,6 +191,9 @@ export class InDesignMCPServer {
             case 'create_master_rectangle': return await MasterSpreadHandlers.createMasterRectangle(args);
             case 'create_master_guides': return await MasterSpreadHandlers.createMasterGuides(args);
             case 'get_master_spread_info': return await MasterSpreadHandlers.getMasterSpreadInfo(args);
+            case 'get_page_master_items': return await MasterSpreadHandlers.getPageMasterItems(args);
+            case 'override_master_items': return await MasterSpreadHandlers.overrideMasterItems(args);
+            case 'remove_master_overrides': return await MasterSpreadHandlers.removeMasterOverrides(args);
 
             // Book Management
             case 'create_book': return await BookHandlers.createBook(args);
