@@ -3,6 +3,7 @@
  * Text, graphics, styling, and content management functionality
  */
 import { targetSchemaProperties } from '../utils/targetUtils.js';
+import { styleNameDescription } from '../utils/styleUtils.js';
 
 export const contentToolDefinitions = [
     // =================== TEXT MANAGEMENT ===================
@@ -22,8 +23,8 @@ export const contentToolDefinitions = [
                 fontName: { type: 'string', description: 'Font name (use format: FontName\\tStyle)', default: 'Arial\\tRegular' },
                 textColor: { type: 'string', description: 'Text color (RGB hex or name)', default: 'Black' },
                 alignment: { type: 'string', enum: ['LEFT', 'CENTER', 'RIGHT', 'JUSTIFY'], default: 'LEFT' },
-                paragraphStyle: { type: 'string', description: 'Paragraph style name to apply during creation' },
-                characterStyle: { type: 'string', description: 'Character style name to apply during creation' },
+                paragraphStyle: { type: 'string', description: styleNameDescription('Paragraph style') + ' Applied during creation.' },
+                characterStyle: { type: 'string', description: styleNameDescription('Character style') + ' Applied during creation.' },
             },
             required: ['content'],
         },
@@ -218,7 +219,7 @@ export const contentToolDefinitions = [
     },
     {
         name: 'list_object_styles',
-        description: 'List all object styles in the document',
+        description: 'List all object styles in the document, including those in style groups (each with its path)',
         inputSchema: { type: 'object', properties: {} },
     },
     {
@@ -227,7 +228,7 @@ export const contentToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                styleName: { type: 'string', description: 'Object style name' },
+                styleName: { type: 'string', description: styleNameDescription('Object style') },
                 ...targetSchemaProperties,
                 itemType: { type: 'string', enum: ['rectangle', 'ellipse', 'polygon', 'textFrame'], default: 'rectangle', description: 'Kind of item; with itemId the item must be of this kind' },
                 itemIndex: { type: 'integer', description: 'Index (0-based) of the item among the top-level items of that type on the page at pageIndex, in stacking order (frontmost first). Prefer itemId: indexes change when items are added or moved', default: 0 },
@@ -289,7 +290,7 @@ export const contentToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                styleName: { type: 'string', description: 'Paragraph style name' },
+                styleName: { type: 'string', description: styleNameDescription('Paragraph style') },
                 ...targetSchemaProperties,
                 frameIndex: { type: 'integer', description: 'Index (0-based) of the text frame among the top-level text frames on the page at pageIndex, in stacking order (frontmost first). Prefer itemId: indexes change when items are added or moved', default: 0 },
             },
@@ -302,7 +303,7 @@ export const contentToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                styleName: { type: 'string', description: 'Character style name' },
+                styleName: { type: 'string', description: styleNameDescription('Character style') },
                 ...targetSchemaProperties,
                 frameIndex: { type: 'integer', description: 'Index (0-based) of the text frame among the top-level text frames on the page at pageIndex, in stacking order (frontmost first). Prefer itemId: indexes change when items are added or moved', default: 0 },
                 startIndex: { type: 'number', description: 'First character index (0-based)', default: 0 },
@@ -313,7 +314,7 @@ export const contentToolDefinitions = [
     },
     {
         name: 'list_styles',
-        description: 'List all paragraph and character styles',
+        description: 'List all paragraph and character styles, including those in style groups (each with its path)',
         inputSchema: {
             type: 'object',
             properties: {

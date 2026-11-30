@@ -6,6 +6,7 @@ import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { sessionManager } from '../core/sessionManager.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { pageItemSnippet, itemLocationExpr } from '../utils/targetUtils.js';
+import { styleLookupSnippet, stylePathFnExpr } from '../utils/styleUtils.js';
 
 export class StyleHandlers {
     /**
@@ -119,10 +120,9 @@ export class StyleHandlers {
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             ${pageItemSnippet('textFrame', { itemId, pageIndex, index: frameIndex, collection: 'textFrames', types: ['TextFrame'], label: 'text frame' })}
-            const style = doc.paragraphStyles.itemByName(${JSON.stringify(styleName)});
-            if (!style.isValid) return { success: false, error: 'Paragraph style not found: ' + ${JSON.stringify(styleName)} };
+            ${styleLookupSnippet('style', 'paragraph', styleName)}
             textFrame.paragraphs.item(0).appliedParagraphStyle = style;
-            return { success: true, styleName: ${JSON.stringify(styleName)}, ...${itemLocationExpr('textFrame')} };
+            return { success: true, styleName: stylePath, ...${itemLocationExpr('textFrame')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -141,8 +141,7 @@ export class StyleHandlers {
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             ${pageItemSnippet('textFrame', { itemId, pageIndex, index: frameIndex, collection: 'textFrames', types: ['TextFrame'], label: 'text frame' })}
-            const style = doc.characterStyles.itemByName(${JSON.stringify(styleName)});
-            if (!style.isValid) return { success: false, error: 'Character style not found: ' + ${JSON.stringify(styleName)} };
+            ${styleLookupSnippet('style', 'character', styleName)}
             const startIndex = ${JSON.stringify(startIndex)};
             const endIndex = ${JSON.stringify(endIndex)};
             if (!Number.isInteger(startIndex) || !Number.isInteger(endIndex)) return { success: false, error: 'startIndex and endIndex must be integers' };
@@ -151,7 +150,7 @@ export class StyleHandlers {
             } else {
                 textFrame.texts.item(0).characters.itemByRange(startIndex, endIndex).appliedCharacterStyle = style;
             }
-            return { success: true, styleName: ${JSON.stringify(styleName)}, ...${itemLocationExpr('textFrame')} };
+            return { success: true, styleName: stylePath, ...${itemLocationExpr('textFrame')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -171,6 +170,7 @@ export class StyleHandlers {
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             const result = { success: true, styleType: ${JSON.stringify(styleType)} };
+            const pathOf = ${stylePathFnExpr};
 
             function getAlignmentName(alignment) {
                 if (alignment === Justification.leftAlign) return 'LEFT_ALIGN';
@@ -182,11 +182,11 @@ export class StyleHandlers {
 
             if (${JSON.stringify(styleType)} === 'PARAGRAPH' || ${JSON.stringify(styleType)} === 'ALL') {
                 const paraStyles = [];
-                for (let i = 0; i < doc.paragraphStyles.length; i++) {
-                    const style = doc.paragraphStyles.item(i);
+                for (const style of doc.allParagraphStyles) {
                     if (style.isValid) {
                         paraStyles.push({
                             name: style.name,
+                            path: pathOf(style),
                             font: (style.appliedFont && style.appliedFont.isValid) ? style.appliedFont.name : '[Not set]',
                             size: style.pointSize,
                             alignment: getAlignmentName(style.justification),
@@ -199,11 +199,11 @@ export class StyleHandlers {
 
             if (${JSON.stringify(styleType)} === 'CHARACTER' || ${JSON.stringify(styleType)} === 'ALL') {
                 const charStyles = [];
-                for (let i = 0; i < doc.characterStyles.length; i++) {
-                    const style = doc.characterStyles.item(i);
+                for (const style of doc.allCharacterStyles) {
                     if (style.isValid) {
                         charStyles.push({
                             name: style.name,
+                            path: pathOf(style),
                             font: (style.appliedFont && style.appliedFont.isValid) ? style.appliedFont.name : '[Not set]',
                             size: style.pointSize,
                             fontStyle: style.fontStyle,

@@ -7,6 +7,7 @@ import { sessionManager } from '../core/sessionManager.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { mmToPt, withPointsUnitsSnippet } from '../utils/geometryUtils.js';
 import { pageSnippet, pageItemSnippet, itemLocationExpr } from '../utils/targetUtils.js';
+import { styleLookupExpr } from '../utils/styleUtils.js';
 
 export class TextHandlers {
     /**
@@ -71,12 +72,12 @@ export class TextHandlers {
 
             if (paragraphStyleName) {
                 try {
-                    const pStyle = doc.paragraphStyles.itemByName(paragraphStyleName);
-                    if (pStyle.isValid) {
-                        frame.paragraphs.item(0).appliedParagraphStyle = pStyle;
-                        styleMessage += 'Paragraph style applied. ';
+                    const pFound = ${paragraphStyle ? styleLookupExpr('paragraph', paragraphStyle) : '{}'};
+                    if (pFound.style) {
+                        frame.paragraphs.item(0).appliedParagraphStyle = pFound.style;
+                        styleMessage += 'Paragraph style ' + pFound.path + ' applied. ';
                     } else {
-                        styleMessage += 'Paragraph style not found. ';
+                        styleMessage += pFound.error + '. ';
                     }
                 } catch(e) {
                     styleMessage += 'Error applying paragraph style: ' + e.message + '. ';
@@ -85,12 +86,16 @@ export class TextHandlers {
 
             if (characterStyleName) {
                 try {
-                    const cStyle = doc.characterStyles.itemByName(characterStyleName);
-                    if (cStyle.isValid) {
-                        frame.texts.item(0).appliedCharacterStyle = cStyle;
-                        styleMessage += 'Character style applied. ';
+                    const cFound = ${characterStyle ? styleLookupExpr('character', characterStyle) : '{}'};
+                    if (cFound.style) {
+                        frame.texts.item(0).appliedCharacterStyle = cFound.style;
+                        styleMessage += 'Character style ' + cFound.path + ' applied. ';
+                    } else {
+                        styleMessage += cFound.error + '. ';
                     }
-                } catch(e) {}
+                } catch(e) {
+                    styleMessage += 'Error applying character style: ' + e.message + '. ';
+                }
             }
 
             if (!paragraphStyleName && !characterStyleName) {

@@ -122,7 +122,7 @@ export const documentToolDefinitions = [
     },
     {
         name: 'get_document_styles',
-        description: 'Get all styles in the document',
+        description: 'Get the paths of all styles of one type, including those in style groups ("Group/Style")',
         inputSchema: {
             type: 'object',
             properties: {

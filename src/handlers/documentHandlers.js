@@ -6,6 +6,7 @@ import { readFileSync, existsSync } from 'fs';
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { sessionManager } from '../core/sessionManager.js';
+import { stylePathFnExpr } from '../utils/styleUtils.js';
 
 export class DocumentHandlers {
     /**
@@ -481,17 +482,16 @@ export class DocumentHandlers {
             const st = ${JSON.stringify(styleType)};
             let collection;
             switch (st) {
-                case 'PARAGRAPH': collection = doc.paragraphStyles; break;
-                case 'CHARACTER': collection = doc.characterStyles; break;
-                case 'OBJECT':    collection = doc.objectStyles; break;
-                case 'TABLE':     collection = doc.tableStyles; break;
-                case 'CELL':      collection = doc.cellStyles; break;
+                case 'PARAGRAPH': collection = doc.allParagraphStyles; break;
+                case 'CHARACTER': collection = doc.allCharacterStyles; break;
+                case 'OBJECT':    collection = doc.allObjectStyles; break;
+                case 'TABLE':     collection = doc.allTableStyles; break;
+                case 'CELL':      collection = doc.allCellStyles; break;
                 default: return { success: false, error: 'Unknown style type: ' + st };
             }
-            const styles = [];
-            for (let i = 0; i < collection.length; i++) {
-                styles.push(collection.item(i).name);
-            }
+            // All styles, including those in style groups, as paths ('Group/Style').
+            const pathOf = ${stylePathFnExpr};
+            const styles = collection.map(pathOf);
             return { success: true, styleType: st, count: styles.length, styles };
         `;
 

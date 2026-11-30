@@ -7,6 +7,7 @@ import { sessionManager } from '../core/sessionManager.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { mmToPt, withPointsUnitsSnippet } from '../utils/geometryUtils.js';
 import { pageSnippet, pageItemSnippet, itemByIdSnippet, itemLocationExpr } from '../utils/targetUtils.js';
+import { styleLookupExpr, styleLookupSnippet, stylePathFnExpr } from '../utils/styleUtils.js';
 
 export class GraphicsHandlers {
     /**
@@ -313,15 +314,15 @@ export class GraphicsHandlers {
             try {
                 rect.place(${JSON.stringify(filePath)});
 
-                const objectStyleName = ${JSON.stringify(applyObjectStyle)};
-                if (objectStyleName) {
-                    try {
-                        const oStyle = doc.objectStyles.itemByName(objectStyleName);
-                        if (oStyle.isValid) rect.appliedObjectStyle = oStyle;
-                    } catch(e) {}
-                }
+                let styleNote = '';
+                ${applyObjectStyle ? `
+                try {
+                    const oFound = ${styleLookupExpr('object', applyObjectStyle)};
+                    if (oFound.style) { rect.appliedObjectStyle = oFound.style; styleNote = '; object style ' + oFound.path + ' applied'; }
+                    else styleNote = '; ' + oFound.error;
+                } catch(e) { styleNote = '; object style not applied: ' + e.message; }` : ''}
 
-                return { success: true, message: 'Image placed at ' + ${JSON.stringify(filePath)} };
+                return { success: true, message: 'Image placed at ' + ${JSON.stringify(filePath)} + styleNote };
             } catch(e) {
                 rect.remove();
                 return { success: false, error: 'Failed to place image: ' + e.message };
@@ -412,11 +413,12 @@ export class GraphicsHandlers {
             const doc = app.activeDocument;
 
             const styles = [];
-            for (let i = 0; i < doc.objectStyles.length; i++) {
-                const style = doc.objectStyles.item(i);
+            const pathOf = ${stylePathFnExpr};
+            for (const style of doc.allObjectStyles) {
                 if (style.isValid) {
                     styles.push({
                         name: style.name,
+                        path: pathOf(style),
                         fillColor: style.fillColor ? style.fillColor.name : 'None',
                         strokeColor: style.strokeColor ? style.strokeColor.name : 'None',
                         strokeWeight: style.strokeWeight,
@@ -432,7 +434,7 @@ export class GraphicsHandlers {
         if (result?.success) {
             const lines = ['=== OBJECT STYLES ==='];
             for (const s of (result.styles || [])) {
-                lines.push(`Name: ${s.name}`);
+                lines.push(`Name: ${s.name}${s.path !== s.name ? ` (path: ${s.path})` : ''}`);
                 lines.push(`  Fill Color: ${s.fillColor}`);
                 lines.push(`  Stroke Color: ${s.strokeColor}`);
                 lines.push(`  Stroke Weight: ${s.strokeWeight}`);
@@ -475,13 +477,10 @@ export class GraphicsHandlers {
             ${pageItemSnippet('item', { itemId, pageIndex, index: itemIndex, ...target })}
 
             try {
-                const objectStyle = doc.objectStyles.itemByName(${JSON.stringify(styleName)});
-                if (!objectStyle.isValid) {
-                    return { success: false, error: 'Object style not found: ' + ${JSON.stringify(styleName)} };
-                }
+                ${styleLookupSnippet('objectStyle', 'object', styleName)}
 
                 item.appliedObjectStyle = objectStyle;
-                return { success: true, ...${itemLocationExpr('item')} };
+                return { success: true, stylePath: objectStylePath, ...${itemLocationExpr('item')} };
             } catch(e) {
                 return { success: false, error: 'Error applying object style: ' + e.message };
             }
@@ -489,7 +488,7 @@ export class GraphicsHandlers {
 
         const result = await ScriptExecutor.executeViaUXP(code);
         return result?.success ?
-            formatResponse(`Object style '${styleName}' applied to item ${result.itemId} (page ${result.pageName ?? 'none'})`, "Apply Object Style") :
+            formatResponse(`Object style '${result.stylePath}' applied to item ${result.itemId} (page ${result.pageName ?? 'none'})`, "Apply Object Style") :
             formatErrorResponse(result?.error || 'Failed to apply object style', "Apply Object Style");
     }
 
