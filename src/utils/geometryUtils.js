@@ -52,3 +52,22 @@ export function measurement(value) {
     }
     return { error: `Invalid measurement ${JSON.stringify(value)}: use a number in mm or a string with units such as "12pt" or "5mm"` };
 }
+
+/**
+ * UXP expression: an item's geometricBounds [top, left, bottom, right] in mm,
+ * whatever the document's ruler units. `doc` must be in scope.
+ * @param {string} itemVar
+ * @returns {string}
+ */
+export function boundsMmExpr(itemVar) {
+    return `(() => {
+                const vp = doc.viewPreferences;
+                const h = vp.horizontalMeasurementUnits, v = vp.verticalMeasurementUnits;
+                const { MeasurementUnits } = require('indesign');
+                vp.horizontalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+                vp.verticalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+                try { return ${itemVar}.geometricBounds.map(n => Math.round(n * 100) / 100); }
+                catch (e) { return null; }
+                finally { vp.horizontalMeasurementUnits = h; vp.verticalMeasurementUnits = v; }
+            })()`;
+}

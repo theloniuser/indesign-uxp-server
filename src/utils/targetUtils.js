@@ -85,6 +85,31 @@ export function pageItemSnippet(varName, { itemId, pageIndex, index, collection,
 }
 
 /**
+ * Bind `varName` to any page item: by itemId when given, otherwise the item at
+ * itemIndex in page.allPageItems of the page at pageIndex (that list includes items
+ * inside groups and frames, and its order changes when items are added or moved).
+ * @param {string} varName - variable to declare
+ * @param {object} target
+ * @param {number} [target.itemId]
+ * @param {number} [target.pageIndex] - defaults to 0
+ * @param {number} [target.itemIndex] - required when itemId is not given
+ * @returns {string} UXP script fragment
+ */
+export function anyPageItemSnippet(varName, { itemId, pageIndex, itemIndex }) {
+    if (itemId !== undefined && itemId !== null) return itemByIdSnippet(varName, itemId);
+    return `
+            ${pageSnippet(pageIndex)}
+            const _itemIndex = ${JSON.stringify(itemIndex ?? null)};
+            const _allItems = page.allPageItems;
+            if (_itemIndex === null) return { success: false, error: 'Give itemId, or pageIndex and itemIndex' };
+            if (!Number.isInteger(_itemIndex) || _itemIndex < 0 || _itemIndex >= _allItems.length) {
+                return { success: false, error: 'itemIndex ' + _itemIndex + ' is out of range: page index ' + _pageIndex + ' has ' + _allItems.length + ' items (0-based)' };
+            }
+            const ${varName} = _allItems[_itemIndex];
+    `;
+}
+
+/**
  * Expression giving where an item sits, for tool results: its ID and the name of
  * its page (null on the pasteboard or a master).
  * @param {string} varName - variable holding the item
