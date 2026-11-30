@@ -140,8 +140,8 @@ export const pageToolDefinitions = [
             properties: {
                 pageIndex: { type: 'number', description: 'Page index' },
                 filePath: { type: 'string', description: 'Path to file to place' },
-                x: { type: 'number', description: 'X position in mm', default: 10 },
-                y: { type: 'number', description: 'Y position in mm', default: 10 },
+                x: { type: 'number', description: 'X position in mm, from the left edge of the page', default: 10 },
+                y: { type: 'number', description: 'Y position in mm, from the top edge of the page', default: 10 },
                 layerName: { type: 'string', description: 'Layer name to place on' },
                 showingOptions: { type: 'boolean', description: 'Show import options dialog', default: false },
                 autoflowing: { type: 'boolean', description: 'Autoflow placed text', default: false },
@@ -151,15 +151,16 @@ export const pageToolDefinitions = [
     },
     {
         name: 'place_xml_on_page',
-        description: 'Place XML content on a page',
+        description: 'Place an XML element (found by tag anywhere in the structure) into a new text frame on a page',
         inputSchema: {
             type: 'object',
             properties: {
                 pageIndex: { type: 'number', description: 'Page index' },
                 xmlElementName: { type: 'string', description: 'XML element name to place' },
-                x: { type: 'number', description: 'X position in mm', default: 10 },
-                y: { type: 'number', description: 'Y position in mm', default: 10 },
-                autoflowing: { type: 'boolean', description: 'Autoflow placed text', default: false },
+                x: { type: 'number', description: 'X position in mm, from the left edge of the page', default: 10 },
+                y: { type: 'number', description: 'Y position in mm, from the top edge of the page', default: 10 },
+                width: { type: 'number', description: 'Width of the new text frame in mm', default: 100 },
+                height: { type: 'number', description: 'Height of the new text frame in mm', default: 50 },
             },
             required: ['pageIndex', 'xmlElementName'],
         },
@@ -246,13 +247,13 @@ export const pageToolDefinitions = [
     },
     {
         name: 'get_page_content_summary',
-        description: 'Get a summary of content on a page',
+        description: 'Summarize a page: page name and master, item counts by type (including items in groups), number of images, and every text frame with its itemId, length, overset state and the start of its text',
         inputSchema: {
             type: 'object',
             properties: {
-                pageIndex: { type: 'number', description: 'Page index' },
+                pageIndex: { type: 'integer', description: 'Page index, 0-based over the whole document (not the printed page number)', default: 0 },
+                previewLength: { type: 'integer', description: 'Characters of text shown per text frame (0-5000)', default: 200 },
             },
-            required: ['pageIndex'],
         },
     },
     {

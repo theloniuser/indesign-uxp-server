@@ -1,5 +1,23 @@
 # InDesign MCP Server - Test Suite
 
+## End-to-end tests through the MCP server (`tests/mcp`)
+
+`npm run test:mcp` runs the `*.test.js` files in `tests/mcp` against the real server
+(started over stdio with the MCP client), the bridge and the InDesign plugin. Each file
+creates its own unsaved test documents and closes them without saving; before every
+tool call the harness checks that the active document is a test document.
+
+- `harness.js` — server start-up, tool calls, test documents, PNG and PDF helpers
+- `run.js` — runner; `npm run test:mcp -- <name>` runs only matching files
+- `targeting.test.js`, `styles.test.js`, `parameters.test.js`, `strokes.test.js`,
+  `documents.test.js` — one file per area
+
+A test file exports `{ name, run(t) }`; use `t.newDocument(setupCode)` to create the
+document and `t.check(label, tool, args, expectOk, verify)` for each check.
+Set `BRIDGE_TOKEN` if your bridge uses one. Without InDesign the run is skipped.
+
+The older scripts below call UXP snippets or handlers directly.
+
 This directory contains comprehensive tests for the InDesign MCP Server, organized by functionality and complexity.
 
 ## 📊 **Coverage Status: 100% Complete**
