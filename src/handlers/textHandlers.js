@@ -6,6 +6,9 @@ import { formatResponse, formatErrorResponse, escapeJsxString } from '../utils/s
 import { sessionManager } from '../core/sessionManager.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { mmToPt, withPointsUnitsSnippet } from '../utils/geometryUtils.js';
+import { pageSnippet, pageItemSnippet, itemLocationExpr } from '../utils/targetUtils.js';
+import { styleLookupExpr } from '../utils/styleUtils.js';
+import { NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 
 export class TextHandlers {
     /**
@@ -62,6 +65,7 @@ export class TextHandlers {
             }
             const frame = page.textFrames.add();
             ${withPointsUnitsSnippet(`frame.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+            frame.strokeColor = ${NONE_SWATCH_EXPR}; // no inherited document stroke (issue #6)
             frame.contents = ${JSON.stringify(content)};
 
             let styleMessage = '';
@@ -70,12 +74,12 @@ export class TextHandlers {
 
             if (paragraphStyleName) {
                 try {
-                    const pStyle = doc.paragraphStyles.itemByName(paragraphStyleName);
-                    if (pStyle.isValid) {
-                        frame.paragraphs.item(0).appliedParagraphStyle = pStyle;
-                        styleMessage += 'Paragraph style applied. ';
+                    const pFound = ${paragraphStyle ? styleLookupExpr('paragraph', paragraphStyle) : '{}'};
+                    if (pFound.style) {
+                        frame.texts.item(0).appliedParagraphStyle = pFound.style;
+                        styleMessage += 'Paragraph style ' + pFound.path + ' applied. ';
                     } else {
-                        styleMessage += 'Paragraph style not found. ';
+                        styleMessage += pFound.error + '. ';
                     }
                 } catch(e) {
                     styleMessage += 'Error applying paragraph style: ' + e.message + '. ';
@@ -84,12 +88,16 @@ export class TextHandlers {
 
             if (characterStyleName) {
                 try {
-                    const cStyle = doc.characterStyles.itemByName(characterStyleName);
-                    if (cStyle.isValid) {
-                        frame.texts.item(0).appliedCharacterStyle = cStyle;
-                        styleMessage += 'Character style applied. ';
+                    const cFound = ${characterStyle ? styleLookupExpr('character', characterStyle) : '{}'};
+                    if (cFound.style) {
+                        frame.texts.item(0).appliedCharacterStyle = cFound.style;
+                        styleMessage += 'Character style ' + cFound.path + ' applied. ';
+                    } else {
+                        styleMessage += cFound.error + '. ';
                     }
-                } catch(e) {}
+                } catch(e) {
+                    styleMessage += 'Error applying character style: ' + e.message + '. ';
+                }
             }
 
             if (!paragraphStyleName && !characterStyleName) {
@@ -137,7 +145,9 @@ export class TextHandlers {
      */
     static async editTextFrame(args) {
         const {
-            frameIndex,
+            frameIndex = 0,
+            pageIndex = 0,
+            itemId,
             content,
             fontSize,
             fontName,
@@ -150,13 +160,7 @@ export class TextHandlers {
                 return { success: false, error: 'No document open' };
             }
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
-
-            if (${frameIndex} >= page.textFrames.length) {
-                return { success: false, error: 'Text frame index out of range' };
-            }
-
-            const textFrame = page.textFrames.item(${frameIndex});
+            ${pageItemSnippet('textFrame', { itemId, pageIndex, index: frameIndex, collection: 'textFrames', types: ['TextFrame'], label: 'text frame' })}
 
             const newContent = ${JSON.stringify(content || '')};
             if (newContent !== '') {
@@ -183,12 +187,12 @@ export class TextHandlers {
                 try { textFrame.texts.item(0).justification = alignKey; } catch(e) {}
             }
 
-            return { success: true };
+            return { success: true, ...${itemLocationExpr('textFrame')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
         return result?.success ?
-            formatResponse('Text frame updated successfully', "Edit Text Frame") :
+            formatResponse(`Text frame ${result.itemId} updated successfully (page ${result.pageName ?? 'none'})`, "Edit Text Frame") :
             formatErrorResponse(result?.error || 'Failed to edit text frame', "Edit Text Frame");
     }
 
@@ -236,6 +240,7 @@ export class TextHandlers {
             try {
                 const textFrame = page.textFrames.add();
                 ${withPointsUnitsSnippet(`textFrame.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+                textFrame.strokeColor = ${NONE_SWATCH_EXPR}; // no inherited document stroke (issue #6)
 
                 const table = textFrame.insertionPoints.item(0).tables.add({
                     bodyRowCount: ${rows},
@@ -276,6 +281,8 @@ export class TextHandlers {
     static async populateTable(args) {
         const {
             tableIndex = 0,
+            pageIndex = 0,
+            itemId,
             data,
             startRow = 0,
             startColumn = 0
@@ -290,30 +297,29 @@ export class TextHandlers {
                 return { success: false, error: 'No document open' };
             }
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
+            ${itemId !== undefined && itemId !== null
+                ? pageItemSnippet('frame', { itemId, types: ['TextFrame'], label: 'text frame' }) + 'const frames = [frame];'
+                : pageSnippet(pageIndex) + 'const frames = []; for (let i = 0; i < page.textFrames.length; i++) frames.push(page.textFrames.item(i));'}
 
             try {
-                let table = null;
-                let tableCount = 0;
-
-                for (let i = 0; i < page.textFrames.length; i++) {
-                    const textFrame = page.textFrames.item(i);
-                    if (textFrame.tables.length > 0) {
-                        if (tableCount === ${tableIndex}) {
-                            table = textFrame.tables.item(0);
-                            break;
-                        }
-                        tableCount++;
-                    }
+                // Tables are counted in frame order, every table of every frame, so the
+                // second table in a frame is reachable too.
+                const tables = [];
+                for (const f of frames) {
+                    for (let t = 0; t < f.tables.length; t++) tables.push(f.tables.item(t));
                 }
-
-                if (!table) {
-                    return { success: false, error: 'Table index ${tableIndex} not found' };
+                const tableIndex = ${JSON.stringify(tableIndex)};
+                if (!Number.isInteger(tableIndex) || tableIndex < 0 || tableIndex >= tables.length) {
+                    return { success: false, error: 'Table index ' + tableIndex + ' not found: ' + tables.length + ' table(s) in ' + (frames.length === 1 && ${JSON.stringify(itemId ?? null)} !== null ? 'that text frame' : 'the text frames of that page') };
                 }
+                const table = tables[tableIndex];
 
                 const cellData = ${JSON.stringify(data.map(row => row.map(cell => cell.toString())))};
-                const startRow = ${startRow};
-                const startColumn = ${startColumn};
+                const startRow = ${JSON.stringify(startRow)};
+                const startColumn = ${JSON.stringify(startColumn)};
+                if (!Number.isInteger(startRow) || !Number.isInteger(startColumn) || startRow < 0 || startColumn < 0) {
+                    return { success: false, error: 'startRow and startColumn must be integers >= 0' };
+                }
                 let changed = 0;
 
                 for (let row = 0; row < cellData.length; row++) {
@@ -321,13 +327,14 @@ export class TextHandlers {
                         const cellRow = startRow + row;
                         const cellCol = startColumn + col;
                         if (cellRow < table.rows.length && cellCol < table.columns.length) {
-                            table.cells.item(cellRow, cellCol).contents = cellData[row][col];
+                            table.rows.item(cellRow).cells.item(cellCol).contents = cellData[row][col];
                             changed++;
                         }
                     }
                 }
 
-                return { success: true, changed: changed };
+                const frameOfTable = table.parent;
+                return { success: true, changed: changed, ...${itemLocationExpr('frameOfTable')} };
             } catch(e) {
                 return { success: false, error: 'Error populating table: ' + e.message };
             }
@@ -335,7 +342,7 @@ export class TextHandlers {
 
         const result = await ScriptExecutor.executeViaUXP(code);
         return result?.success ?
-            formatResponse(`Table populated successfully (${result.changed} cells updated)`, "Populate Table") :
+            formatResponse(`Table populated successfully (${result.changed} cells updated, text frame ${result.itemId}, page ${result.pageName ?? 'none'})`, "Populate Table") :
             formatErrorResponse(result?.error || 'Failed to populate table', "Populate Table");
     }
 

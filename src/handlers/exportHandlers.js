@@ -2,9 +2,56 @@
  * Export handlers
  */
 import { statSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, sep } from 'node:path';
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse, escapeJsxString } from '../utils/stringUtils.js';
+
+/**
+ * Parse a page range of 1-based page positions ("1,3,5-7") or "all".
+ * Positions count pages in document order, independent of section numbering.
+ * @returns {{ positions: number[]|null } | { error: string }} null positions = all pages
+ */
+function parsePagePositions(range) {
+    const text = String(range ?? 'all').trim();
+    if (text.toLowerCase() === 'all') return { positions: null };
+    const positions = [];
+    for (const part of text.split(',').map(s => s.trim()).filter(Boolean)) {
+        const m = part.match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+        const a = m && parseInt(m[1], 10);
+        const b = m && (m[2] ? parseInt(m[2], 10) : a);
+        if (!m || a < 1 || b < a) {
+            return { error: `Invalid page range "${part}": use 1-based page positions like "1,3,5-7" or "all"` };
+        }
+        for (let n = a; n <= b; n++) if (!positions.includes(n)) positions.push(n);
+    }
+    if (positions.length === 0) return { error: 'Page range is empty' };
+    return { positions };
+}
+
+/**
+ * UXP expression resolving a built-in PDF preset. Preset names are localized
+ * ("[Smallest File Size]" is "[Dimensioni file minime]" in Italian), so after the
+ * English name the built-in presets are recognized by their settings.
+ */
+function builtInPdfPresetExpr(quality) {
+    const english = { PRESS: '[Press Quality]', PRINT: '[High Quality Print]', SCREEN: '[Smallest File Size]', DIGITAL: '[High Quality Print]' }[quality];
+    const test = {
+        SCREEN: `p.colorBitmapSamplingDPI === 100 && String(p.colorBitmapQuality) === 'LOW'`,
+        PRESS: `p.colorBitmapSamplingDPI === 300 && String(p.pdfColorSpace) === 'REPURPOSE_CMYK'`,
+        PRINT: `p.colorBitmapSamplingDPI === 300 && String(p.pdfColorSpace) === 'UNCHANGED_COLOR_SPACE'`,
+    }[quality === 'DIGITAL' ? 'PRINT' : quality];
+    return `(() => {
+                const byName = app.pdfExportPresets.itemByName(${JSON.stringify(english)});
+                if (byName.isValid) return byName;
+                for (let i = 0; i < app.pdfExportPresets.length; i++) {
+                    const p = app.pdfExportPresets.item(i);
+                    // Built-in presets have bracketed names; skip the PDF/X ones.
+                    if (!/^\\[.*\\]$/.test(p.name) || String(p.standardsCompliance) !== 'NONE') continue;
+                    try { if (${test}) return p; } catch (e) {}
+                }
+                return null;
+            })()`;
+}
 
 export class ExportHandlers {
     /**
@@ -17,6 +64,7 @@ export class ExportHandlers {
             quality = 'PRINT',
             includeBleed = false,
             includeMarks = false,
+            preset: presetName,
         } = args;
 
         // Built-in InDesign preset names guaranteed present across versions.
@@ -30,8 +78,17 @@ export class ExportHandlers {
         if (!isAbsolute(String(filePath || ''))) {
             return formatErrorResponse(`filePath must be absolute: ${filePath}`, "Export PDF");
         }
-        const preset = presetMap[quality] || presetMap.PRINT;
-        const pageRange = pages === 'all' ? 'All' : pages;
+        if (!presetMap[quality]) {
+            return formatErrorResponse('Invalid quality. Use: ' + Object.keys(presetMap).join(', '), "Export PDF");
+        }
+        const parsed = parsePagePositions(pages);
+        if (parsed.error) return formatErrorResponse(parsed.error, "Export PDF");
+        // "+n" addresses absolute page positions, so section numbering cannot pick other pages.
+        const pageRange = parsed.positions ? parsed.positions.map(n => '+' + n).join(',') : 'All';
+        const presetExpr = presetName
+            ? `(() => { const p = app.pdfExportPresets.itemByName(${JSON.stringify(presetName)}); return p.isValid ? p : null; })()`
+            : builtInPdfPresetExpr(quality);
+        const presetLabel = presetName || presetMap[quality];
 
         const code = `
             const { ExportFormat } = require('indesign');
@@ -39,10 +96,17 @@ export class ExportHandlers {
                 return { success: false, error: 'No document open' };
             }
             const doc = app.activeDocument;
+            const positions = ${JSON.stringify(parsed.positions)};
+            if (positions) {
+                const outOfRange = positions.filter(n => n > doc.pages.length);
+                if (outOfRange.length) return { success: false, error: 'Pages out of range (document has ' + doc.pages.length + ' pages): ' + outOfRange.join(', ') };
+            }
             const prefs = app.pdfExportPreferences;
-            const presetObj = app.pdfExportPresets.itemByName(${JSON.stringify(preset)});
-            if (!presetObj.isValid) {
-                return { success: false, error: 'PDF preset not found: ' + ${JSON.stringify(preset)} };
+            const presetObj = ${presetExpr};
+            if (!presetObj) {
+                const names = [];
+                for (let i = 0; i < app.pdfExportPresets.length; i++) names.push(app.pdfExportPresets.item(i).name);
+                return { success: false, error: 'PDF preset not found: ' + ${JSON.stringify(presetLabel)} + '. Available: ' + names.join(', ') };
             }
             // Copy the preset into the app prefs and export WITHOUT a preset argument:
             // a preset passed to the export overrides pageRange/bleed/marks (bleed was
@@ -82,7 +146,7 @@ export class ExportHandlers {
                 if (alerts.length) {
                     return { success: false, error: 'Export finished with alerts: ' + alerts.join('; ') };
                 }
-                return { success: true, message: 'PDF exported to ' + ${JSON.stringify(filePath)}, pages: ${JSON.stringify(pageRange)}, presetPropsNotCopied: notCopied };
+                return { success: true, message: 'PDF exported to ' + ${JSON.stringify(filePath)} + ' with preset ' + presetObj.name + ' (pages: ' + ${JSON.stringify(pages)} + ')', presetPropsNotCopied: notCopied };
             } catch(e) {
                 return { success: false, error: 'Export failed: ' + e.message };
             } finally {
@@ -110,92 +174,119 @@ export class ExportHandlers {
      * Export pages as images
      */
     static async exportImages(args) {
+        // The schema has always advertised outputPath/pages; the handler used to read
+        // folderPath/pageRange, so every MCP call exported to "undefined". Accept both.
         const {
+            outputPath,
             folderPath,
             format = 'JPEG',
             quality = 80,
             resolution = 300,
-            pageRange = 'all'
+            pages,
+            pageRange,
         } = args;
+        const folder = outputPath ?? folderPath;
+        const folderNoSep = String(folder ?? '').replace(/[\\/]+$/, '');
+        const range = String(pages ?? pageRange ?? 'all').trim();
+        const fmt = String(format).toUpperCase();
 
-        const formatLower = format.toLowerCase();
-
-        // M4: validate pageRange entries before sending to UXP — invalid entries were
-        // silently skipped, returning a count lower than expected with no error reported
-        if (pageRange !== 'all') {
-            const entries = pageRange.split(',');
-            const invalid = entries.filter(p => {
-                const n = parseInt(p.trim(), 10);
-                return isNaN(n) || n < 1;
-            });
-            if (invalid.length > 0) {
-                return formatErrorResponse(
-                    `Invalid page range entries (must be positive integers): ${invalid.join(', ')}`,
-                    "Export Images"
-                );
-            }
+        if (!folder || !isAbsolute(String(folder))) {
+            return formatErrorResponse(`outputPath must be an absolute folder path: ${folder}`, "Export Images");
         }
+        if (!['JPEG', 'JPG', 'PNG'].includes(fmt)) {
+            return formatErrorResponse(`Unsupported format: ${format}. InDesign exports pages as JPEG or PNG.`, "Export Images");
+        }
+        const parsed = parsePagePositions(range);
+        if (parsed.error) return formatErrorResponse(parsed.error, "Export Images");
+        const positions = parsed.positions; // 1-based page positions; null = all pages
+        const isPng = fmt === 'PNG';
+        const ext = isPng ? 'png' : 'jpg';
+        // 1-100 quality mapped onto InDesign's four quality steps.
+        const q = Number(quality);
+        const qualityStep = q <= 25 ? 'LOW' : q <= 50 ? 'MEDIUM' : q <= 80 ? 'HIGH' : 'MAXIMUM';
 
         const code = `
-            const { ExportFormat } = require('indesign');
+            const ID = require('indesign');
             if (app.documents.length === 0) {
                 return { success: false, error: 'No document open' };
             }
             const doc = app.activeDocument;
-            const folder = ${JSON.stringify(folderPath)};
-
+            const isPng = ${JSON.stringify(isPng)};
+            // Page.exportFile does not exist in UXP: export the document with a one-page range.
+            const exportFormat = isPng
+                ? (ID.ExportFormat.PNG_FORMAT ?? ID.ExportFormat.pngType)
+                : (ID.ExportFormat.JPG ?? ID.ExportFormat.jpegType);
+            const prefs = isPng ? app.pngExportPreferences : app.jpegExportPreferences;
+            const rangeKey = isPng ? 'pngExportRange' : 'jpegExportRange';
+            const qualityKey = isPng ? 'pngQuality' : 'jpegQuality';
+            const qualityEnum = isPng ? ID.PNGQualityEnum : ID.JPEGOptionsQuality;
+            const total = doc.pages.length;
+            const wanted = ${JSON.stringify(positions)} || Array.from({ length: total }, (_, i) => i + 1);
+            const outOfRange = wanted.filter(n => n > total);
+            if (outOfRange.length) {
+                return { success: false, error: 'Pages out of range (document has ' + total + ' pages): ' + outOfRange.join(', ') };
+            }
+            const saved = {};
+            for (const k of [rangeKey, 'pageString', 'exportResolution', qualityKey]) {
+                try { saved[k] = prefs[k]; } catch (e) {}
+            }
+            const files = [];
             try {
-                const formatStr = ${JSON.stringify(format)};
-                let exportFormat;
-                if (formatStr === 'JPEG') {
-                    exportFormat = ExportFormat.jpegType;
-                } else if (formatStr === 'PNG') {
-                    exportFormat = ExportFormat.pngType;
-                } else if (formatStr === 'TIFF') {
-                    exportFormat = ExportFormat.tiffType;
-                } else {
-                    exportFormat = ExportFormat.jpegType;
+                prefs[rangeKey] = ID.ExportRangeOrAllPages.EXPORT_RANGE;
+                prefs.exportResolution = ${JSON.stringify(Number(resolution))};
+                try { prefs[qualityKey] = qualityEnum[${JSON.stringify(qualityStep)}]; } catch (e) {}
+                for (const n of wanted) {
+                    const page = doc.pages.item(n - 1);
+                    // "+n" addresses the absolute position, independent of section numbering.
+                    prefs.pageString = '+' + n;
+                    const file = ${JSON.stringify(folderNoSep)} + ${JSON.stringify(sep)} + 'page_' + n + '.' + ${JSON.stringify(ext)};
+                    await doc.exportFile(exportFormat, file, false);
+                    files.push({ position: n, name: page.name, file });
                 }
-
-                const ext = ${JSON.stringify(formatLower)};
-                const pageRangeStr = ${JSON.stringify(pageRange)};
-                let exportedCount = 0;
-
-                if (pageRangeStr !== 'all') {
-                    const pages = pageRangeStr.split(',');
-                    for (let i = 0; i < pages.length; i++) {
-                        const pageNum = parseInt(pages[i]) - 1;
-                        if (pageNum >= 0 && pageNum < doc.pages.length) {
-                            const fileName = folder + '/page_' + (pageNum + 1) + '.' + ext;
-                            await doc.pages.item(pageNum).exportFile(exportFormat, fileName, false);
-                            exportedCount++;
-                        }
-                    }
-                } else {
-                    for (let i = 0; i < doc.pages.length; i++) {
-                        const fileName = folder + '/page_' + (i + 1) + '.' + ext;
-                        await doc.pages.item(i).exportFile(exportFormat, fileName, false);
-                        exportedCount++;
-                    }
-                }
-
-                return { success: true, count: exportedCount };
-            } catch(e) {
-                return { success: false, error: 'Error exporting images: ' + e.message };
+                return { success: true, files };
+            } catch (e) {
+                return { success: false, error: 'Error exporting images: ' + e.message, exported: files };
+            } finally {
+                for (const k of Object.keys(saved)) { try { prefs[k] = saved[k]; } catch (e) {} }
             }
         `;
 
+        const started = Date.now();
         const result = await ScriptExecutor.executeViaUXP(code);
-        return result?.success ?
-            formatResponse(`${result.count} pages exported as ${format} images to: ${folderPath}`, "Export Images") :
-            formatErrorResponse(result?.error || 'Failed to export images', "Export Images");
+        if (!result?.success) {
+            return formatErrorResponse(result?.error || 'Failed to export images', "Export Images");
+        }
+        // Confirm each file was written by this call, as export_pdf does.
+        const missing = result.files.filter(f => {
+            try {
+                const st = statSync(f.file);
+                return st.size === 0 || st.mtimeMs < started - 1000;
+            } catch (e) {
+                return true;
+            }
+        });
+        if (missing.length) {
+            return formatErrorResponse(
+                `InDesign reported success but these images were not written: ${missing.map(f => f.file).join(', ')}`,
+                "Export Images"
+            );
+        }
+        return formatResponse({
+            message: `${result.files.length} page(s) exported as ${isPng ? 'PNG' : 'JPEG'} to ${folder}`,
+            files: result.files,
+        }, "Export Images");
     }
 
     /**
      * Package document for printing
      */
     static async packageDocument(args) {
-        const { folderPath, includeFonts = true, includeLinks = true, includeProfiles = true } = args;
+        // The schema name is outputPath; folderPath is still accepted for older callers.
+        const { outputPath, includeFonts = true, includeLinks = true, includeProfiles = true } = args;
+        const folderPath = outputPath ?? args.folderPath;
+        if (!folderPath || !isAbsolute(String(folderPath))) {
+            return formatErrorResponse(`outputPath must be an absolute folder path: ${folderPath}`, "Package Document");
+        }
 
         const code = `
             if (app.documents.length === 0) {
@@ -204,14 +295,17 @@ export class ExportHandlers {
             const doc = app.activeDocument;
 
             try {
-                doc.packageForPrint(
+                // to, copyingFonts, copyingLinkedGraphics, copyingProfiles, updatingGraphics,
+                // includingHiddenLayers, ignorePreflightErrors, creatingReport (required in UXP)
+                await doc.packageForPrint(
                     ${JSON.stringify(folderPath)},
-                    ${includeFonts},
-                    ${includeLinks},
-                    ${includeProfiles},
+                    ${!!includeFonts},
+                    ${!!includeLinks},
+                    ${!!includeProfiles},
                     false,
                     false,
-                    true
+                    true,
+                    false
                 );
                 return { success: true };
             } catch(e) {

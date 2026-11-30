@@ -5,6 +5,8 @@ import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { sessionManager } from '../core/sessionManager.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
+import { pageItemSnippet, itemLocationExpr } from '../utils/targetUtils.js';
+import { styleLookupSnippet, stylePathFnExpr } from '../utils/styleUtils.js';
 
 export class StyleHandlers {
     /**
@@ -112,18 +114,35 @@ export class StyleHandlers {
      * Apply a paragraph style to text
      */
     static async applyParagraphStyle(args) {
-        const { styleName, frameIndex = 0 } = args;
+        const { styleName, frameIndex = 0, pageIndex = 0, itemId, startParagraph = 0, endParagraph = -1, clearOverrides = false } = args;
+        if (!Number.isInteger(startParagraph) || startParagraph < 0 || !Number.isInteger(endParagraph) || endParagraph < -1) {
+            return formatErrorResponse('startParagraph must be an integer >= 0 and endParagraph an integer >= 0, or -1 for the last paragraph', "Apply Paragraph Style");
+        }
+        if (typeof clearOverrides !== 'boolean') {
+            return formatErrorResponse('clearOverrides must be true or false', "Apply Paragraph Style");
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
-            if (${frameIndex} >= page.textFrames.length) return { success: false, error: 'Text frame index out of range' };
-            const textFrame = page.textFrames.item(${frameIndex});
-            const style = doc.paragraphStyles.itemByName(${JSON.stringify(styleName)});
-            if (!style.isValid) return { success: false, error: 'Paragraph style not found: ' + ${JSON.stringify(styleName)} };
-            textFrame.paragraphs.item(0).appliedParagraphStyle = style;
-            return { success: true, styleName: ${JSON.stringify(styleName)} };
+            ${pageItemSnippet('textFrame', { itemId, pageIndex, index: frameIndex, collection: 'textFrames', types: ['TextFrame'], label: 'text frame' })}
+            ${styleLookupSnippet('style', 'paragraph', styleName)}
+            const paras = textFrame.paragraphs;
+            const total = paras.length;
+            if (total === 0) {
+                // Empty frame: style the insertion point, so text typed or placed later gets it.
+                textFrame.insertionPoints.item(0).appliedParagraphStyle = style;
+                return { success: true, styleName: stylePath, paragraphs: 0, totalParagraphs: 0, ...${itemLocationExpr('textFrame')} };
+            }
+            const start = ${startParagraph};
+            const end = ${endParagraph} === -1 ? total - 1 : ${endParagraph};
+            if (start > end || end >= total) {
+                return { success: false, error: 'Paragraph range ' + start + '-' + end + ' is out of range: the frame has ' + total + ' paragraphs (0-based)' };
+            }
+            // applyParagraphStyle(style, false) keeps local formatting such as italic or bold
+            // words. Assigning appliedParagraphStyle would clear every override.
+            for (let i = start; i <= end; i++) paras.item(i).applyParagraphStyle(style, ${clearOverrides});
+            return { success: true, styleName: stylePath, paragraphs: end - start + 1, firstParagraph: start, lastParagraph: end, totalParagraphs: total, clearedOverrides: ${clearOverrides}, ...${itemLocationExpr('textFrame')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -136,22 +155,22 @@ export class StyleHandlers {
      * Apply a character style to text
      */
     static async applyCharacterStyle(args) {
-        const { styleName, frameIndex = 0, startIndex = 0, endIndex = -1 } = args;
+        const { styleName, frameIndex = 0, pageIndex = 0, itemId, startIndex = 0, endIndex = -1 } = args;
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
-            if (${frameIndex} >= page.textFrames.length) return { success: false, error: 'Text frame index out of range' };
-            const textFrame = page.textFrames.item(${frameIndex});
-            const style = doc.characterStyles.itemByName(${JSON.stringify(styleName)});
-            if (!style.isValid) return { success: false, error: 'Character style not found: ' + ${JSON.stringify(styleName)} };
-            if (${endIndex} === -1) {
+            ${pageItemSnippet('textFrame', { itemId, pageIndex, index: frameIndex, collection: 'textFrames', types: ['TextFrame'], label: 'text frame' })}
+            ${styleLookupSnippet('style', 'character', styleName)}
+            const startIndex = ${JSON.stringify(startIndex)};
+            const endIndex = ${JSON.stringify(endIndex)};
+            if (!Number.isInteger(startIndex) || !Number.isInteger(endIndex)) return { success: false, error: 'startIndex and endIndex must be integers' };
+            if (endIndex === -1) {
                 textFrame.texts.item(0).appliedCharacterStyle = style;
             } else {
-                textFrame.texts.item(0).characters.itemByRange(${startIndex}, ${endIndex}).appliedCharacterStyle = style;
+                textFrame.texts.item(0).characters.itemByRange(startIndex, endIndex).appliedCharacterStyle = style;
             }
-            return { success: true, styleName: ${JSON.stringify(styleName)} };
+            return { success: true, styleName: stylePath, ...${itemLocationExpr('textFrame')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -171,6 +190,7 @@ export class StyleHandlers {
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             const result = { success: true, styleType: ${JSON.stringify(styleType)} };
+            const pathOf = ${stylePathFnExpr};
 
             function getAlignmentName(alignment) {
                 if (alignment === Justification.leftAlign) return 'LEFT_ALIGN';
@@ -182,11 +202,11 @@ export class StyleHandlers {
 
             if (${JSON.stringify(styleType)} === 'PARAGRAPH' || ${JSON.stringify(styleType)} === 'ALL') {
                 const paraStyles = [];
-                for (let i = 0; i < doc.paragraphStyles.length; i++) {
-                    const style = doc.paragraphStyles.item(i);
+                for (const style of doc.allParagraphStyles) {
                     if (style.isValid) {
                         paraStyles.push({
                             name: style.name,
+                            path: pathOf(style),
                             font: (style.appliedFont && style.appliedFont.isValid) ? style.appliedFont.name : '[Not set]',
                             size: style.pointSize,
                             alignment: getAlignmentName(style.justification),
@@ -199,11 +219,11 @@ export class StyleHandlers {
 
             if (${JSON.stringify(styleType)} === 'CHARACTER' || ${JSON.stringify(styleType)} === 'ALL') {
                 const charStyles = [];
-                for (let i = 0; i < doc.characterStyles.length; i++) {
-                    const style = doc.characterStyles.item(i);
+                for (const style of doc.allCharacterStyles) {
                     if (style.isValid) {
                         charStyles.push({
                             name: style.name,
+                            path: pathOf(style),
                             font: (style.appliedFont && style.appliedFont.isValid) ? style.appliedFont.name : '[Not set]',
                             size: style.pointSize,
                             fontStyle: style.fontStyle,
@@ -304,28 +324,30 @@ export class StyleHandlers {
      * Apply a color to text or graphics
      */
     static async applyColor(args) {
-        const { colorName, targetType = 'text', frameIndex = 0 } = args;
+        const { colorName, targetType = 'text', frameIndex = 0, pageIndex = 0, itemId } = args;
+
+        const targets = {
+            text: { collection: 'textFrames', types: ['TextFrame'], label: 'text frame' },
+            rectangle: { collection: 'rectangles', types: ['Rectangle'], label: 'rectangle' },
+            ellipse: { collection: 'ovals', types: ['Oval'], label: 'ellipse' },
+        };
+        const target = targets[targetType];
+        if (!target) {
+            return formatErrorResponse('Invalid target type. Use: text, rectangle, or ellipse', "Apply Color");
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
+            ${pageItemSnippet('item', { itemId, pageIndex, index: frameIndex, ...target })}
             const color = doc.colors.itemByName(${JSON.stringify(colorName)});
             if (!color.isValid) return { success: false, error: 'Color not found: ' + ${JSON.stringify(colorName)} };
-            const target = ${JSON.stringify(targetType)};
-            if (target === 'text') {
-                if (${frameIndex} >= page.textFrames.length) return { success: false, error: 'Text frame index out of range' };
-                page.textFrames.item(${frameIndex}).texts.item(0).fillColor = color;
-            } else if (target === 'rectangle') {
-                if (${frameIndex} >= page.rectangles.length) return { success: false, error: 'Rectangle index out of range' };
-                page.rectangles.item(${frameIndex}).fillColor = color;
-            } else if (target === 'ellipse') {
-                if (${frameIndex} >= page.ovals.length) return { success: false, error: 'Ellipse index out of range' };
-                page.ovals.item(${frameIndex}).fillColor = color;
+            if (${JSON.stringify(targetType)} === 'text') {
+                item.texts.item(0).fillColor = color;
             } else {
-                return { success: false, error: 'Invalid target type. Use: text, rectangle, or ellipse' };
+                item.fillColor = color;
             }
-            return { success: true, colorName: ${JSON.stringify(colorName)}, targetType: target, frameIndex: ${frameIndex} };
+            return { success: true, colorName: ${JSON.stringify(colorName)}, targetType: ${JSON.stringify(targetType)}, ...${itemLocationExpr('item')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);

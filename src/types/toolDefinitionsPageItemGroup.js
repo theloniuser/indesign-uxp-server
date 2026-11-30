@@ -1,6 +1,22 @@
 /**
  * PageItem and Group tool definitions
  */
+const itemTargetSchemaProperties = {
+    itemId: {
+        type: 'integer',
+        description: 'InDesign ID of the item, as returned by list_page_items or by the tool that created it. Stable when items move; works on any page and inside groups. Takes precedence over pageIndex and itemIndex.',
+    },
+    pageIndex: {
+        type: 'integer',
+        description: 'Page index, 0-based over the whole document. Used with itemIndex when itemId is not given.',
+        default: 0,
+    },
+    itemIndex: {
+        type: 'integer',
+        description: 'Index of the item in list_page_items for that page (includes items in groups). Changes when items are added or moved: prefer itemId.',
+    },
+};
+
 export const pageItemGroupToolDefinitions = [
     // PageItem Management Tools
     {
@@ -9,16 +25,9 @@ export const pageItemGroupToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                pageIndex: {
-                    type: 'integer',
-                    description: 'Index of the page containing the item'
-                },
-                itemIndex: {
-                    type: 'integer',
-                    description: 'Index of the page item to get info for'
-                }
+                ...itemTargetSchemaProperties,
             },
-            required: ['pageIndex', 'itemIndex']
+            required: []
         }
     },
     {
@@ -27,14 +36,7 @@ export const pageItemGroupToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                pageIndex: {
-                    type: 'integer',
-                    description: 'Index of the page containing the item'
-                },
-                itemIndex: {
-                    type: 'integer',
-                    description: 'Index of the page item to select'
-                },
+                ...itemTargetSchemaProperties,
                 existingSelection: {
                     type: 'string',
                     enum: ['REPLACE_WITH', 'ADD_TO', 'REMOVE_FROM'],
@@ -42,7 +44,7 @@ export const pageItemGroupToolDefinitions = [
                     default: 'REPLACE_WITH'
                 }
             },
-            required: ['pageIndex', 'itemIndex']
+            required: []
         }
     },
     {
@@ -51,24 +53,17 @@ export const pageItemGroupToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                pageIndex: {
-                    type: 'integer',
-                    description: 'Index of the page containing the item'
-                },
-                itemIndex: {
-                    type: 'integer',
-                    description: 'Index of the page item to move'
-                },
+                ...itemTargetSchemaProperties,
                 x: {
                     type: 'number',
-                    description: 'New X coordinate'
+                    description: 'X of the top-left corner in mm, from the ruler origin'
                 },
                 y: {
                     type: 'number',
-                    description: 'New Y coordinate'
+                    description: 'Y of the top-left corner in mm, from the ruler origin'
                 }
             },
-            required: ['pageIndex', 'itemIndex', 'x', 'y']
+            required: ['x', 'y']
         }
     },
     {
@@ -77,21 +72,14 @@ export const pageItemGroupToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                pageIndex: {
-                    type: 'integer',
-                    description: 'Index of the page containing the item'
-                },
-                itemIndex: {
-                    type: 'integer',
-                    description: 'Index of the page item to resize'
-                },
+                ...itemTargetSchemaProperties,
                 width: {
                     type: 'number',
-                    description: 'New width'
+                    description: 'New width in mm'
                 },
                 height: {
                     type: 'number',
-                    description: 'New height'
+                    description: 'New height in mm'
                 },
                 anchorPoint: {
                     type: 'string',
@@ -100,7 +88,7 @@ export const pageItemGroupToolDefinitions = [
                     default: 'CENTER_ANCHOR'
                 }
             },
-            required: ['pageIndex', 'itemIndex', 'width', 'height']
+            required: ['width', 'height']
         }
     },
     {
@@ -109,25 +97,18 @@ export const pageItemGroupToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                pageIndex: {
-                    type: 'integer',
-                    description: 'Index of the page containing the item'
-                },
-                itemIndex: {
-                    type: 'integer',
-                    description: 'Index of the page item to modify'
-                },
+                ...itemTargetSchemaProperties,
                 fillColor: {
                     type: 'string',
-                    description: 'Fill color name'
+                    description: 'Fill color: swatch name or "#RRGGBB"'
                 },
                 strokeColor: {
                     type: 'string',
-                    description: 'Stroke color name'
+                    description: 'Stroke color: swatch name or "#RRGGBB", or "None" to remove the stroke'
                 },
                 strokeWeight: {
-                    type: 'number',
-                    description: 'Stroke weight'
+                    type: ['number', 'string'],
+                    description: 'Stroke weight: points as a number, or a string with units (e.g. "0.5pt"). On an item without a stroke, give strokeColor too: a weight alone would make InDesign add its default stroke colour.'
                 },
                 visible: {
                     type: 'boolean',
@@ -138,7 +119,7 @@ export const pageItemGroupToolDefinitions = [
                     description: 'Whether the item is locked'
                 }
             },
-            required: ['pageIndex', 'itemIndex']
+            required: []
         }
     },
     {
@@ -147,24 +128,17 @@ export const pageItemGroupToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                pageIndex: {
-                    type: 'integer',
-                    description: 'Index of the page containing the item'
-                },
-                itemIndex: {
-                    type: 'integer',
-                    description: 'Index of the page item to duplicate'
-                },
+                ...itemTargetSchemaProperties,
                 x: {
                     type: 'number',
-                    description: 'X coordinate for the duplicate'
+                    description: 'X of the copy\'s top-left corner in mm, from the ruler origin'
                 },
                 y: {
                     type: 'number',
-                    description: 'Y coordinate for the duplicate'
+                    description: 'Y of the copy\'s top-left corner in mm, from the ruler origin'
                 }
             },
-            required: ['pageIndex', 'itemIndex', 'x', 'y']
+            required: ['x', 'y']
         }
     },
     {
@@ -173,30 +147,24 @@ export const pageItemGroupToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                pageIndex: {
-                    type: 'integer',
-                    description: 'Index of the page containing the item'
-                },
-                itemIndex: {
-                    type: 'integer',
-                    description: 'Index of the page item to delete'
-                }
+                ...itemTargetSchemaProperties,
             },
-            required: ['pageIndex', 'itemIndex']
+            required: []
         }
     },
     {
         name: 'list_page_items',
-        description: 'List all page items on a specific page',
+        description: 'List all page items on a page, including items inside groups and frames, with their itemId, type, parent and bounds in mm',
         inputSchema: {
             type: 'object',
             properties: {
                 pageIndex: {
                     type: 'integer',
-                    description: 'Index of the page to list items from'
+                    description: 'Page index, 0-based over the whole document (not the printed page number)',
+                    default: 0
                 }
             },
-            required: ['pageIndex']
+            required: []
         }
     },
 
