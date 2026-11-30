@@ -11,11 +11,12 @@ export const exportToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                filePath: { type: 'string', description: 'Output PDF file path' },
-                quality: { type: 'string', enum: ['PRESS', 'PRINT', 'SCREEN', 'DIGITAL'], default: 'PRINT' },
+                filePath: { type: 'string', description: 'Absolute path of the output PDF file' },
+                quality: { type: 'string', enum: ['PRESS', 'PRINT', 'SCREEN', 'DIGITAL'], default: 'PRINT', description: 'Built-in preset: PRESS = Press Quality, PRINT and DIGITAL = High Quality Print, SCREEN = Smallest File Size. Found in any InDesign language. Ignored when preset is given.' },
+                preset: { type: 'string', description: 'Name of a PDF export preset to use instead of quality, e.g. a custom preset' },
                 includeMarks: { type: 'boolean', description: 'Include printer marks', default: false },
                 includeBleed: { type: 'boolean', description: 'Include bleed', default: false },
-                pages: { type: 'string', description: 'Page range (e.g., "1-5", "all")', default: 'all' },
+                pages: { type: 'string', description: '1-based page positions in the document, e.g. "1,3,5-7" or "all" (not section page numbers)', default: 'all' },
             },
             required: ['filePath'],
         },

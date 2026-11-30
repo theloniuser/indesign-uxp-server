@@ -5,6 +5,7 @@ import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
+import { pageSnippet } from '../utils/targetUtils.js';
 
 export class PageHandlers {
     /**
@@ -494,22 +495,41 @@ export class PageHandlers {
      * Get a summary of content on a page
      */
     static async getPageContentSummary(args) {
-        const { pageIndex } = args;
+        const { pageIndex = 0, previewLength = 200 } = args;
+        if (!Number.isInteger(previewLength) || previewLength < 0 || previewLength > 5000) {
+            return formatErrorResponse('previewLength must be an integer between 0 and 5000', "Get Page Content Summary");
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
+            ${pageSnippet(pageIndex)}
+            // allPageItems includes items inside groups and frames.
+            const items = page.allPageItems;
+            const counts = {};
+            for (const it of items) counts[it.constructorName] = (counts[it.constructorName] || 0) + 1;
+            const max = ${previewLength};
+            const texts = [];
+            for (const it of items) {
+                if (it.constructorName !== 'TextFrame') continue;
+                const s = String(it.contents || '');
+                texts.push({
+                    itemId: it.id,
+                    inGroup: it.parent.constructorName === 'Group',
+                    characters: s.length,
+                    overflows: !!it.overflows,
+                    preview: s.length > max ? s.slice(0, max) + '…' : s
+                });
+            }
             return {
                 success: true,
+                pageIndex: _pageIndex,
                 pageName: page.name,
-                textFrames: page.textFrames?.length ?? 0,
-                rectangles: page.rectangles?.length ?? 0,
-                ellipses: page.ovals?.length ?? 0,
-                graphics: page.graphics?.length ?? 0,
-                groups: page.groups?.length ?? 0,
-                totalItems: page.allPageItems ? page.allPageItems.length : (page.pageItems ? page.pageItems.length : 0)
+                appliedMaster: page.appliedMaster && page.appliedMaster.isValid ? page.appliedMaster.name : null,
+                totalItems: items.length,
+                counts,
+                images: page.allGraphics.length,
+                texts
             };
         `;
 

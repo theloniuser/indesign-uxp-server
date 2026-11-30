@@ -6,6 +6,53 @@ import { isAbsolute, sep } from 'node:path';
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse, escapeJsxString } from '../utils/stringUtils.js';
 
+/**
+ * Parse a page range of 1-based page positions ("1,3,5-7") or "all".
+ * Positions count pages in document order, independent of section numbering.
+ * @returns {{ positions: number[]|null } | { error: string }} null positions = all pages
+ */
+function parsePagePositions(range) {
+    const text = String(range ?? 'all').trim();
+    if (text.toLowerCase() === 'all') return { positions: null };
+    const positions = [];
+    for (const part of text.split(',').map(s => s.trim()).filter(Boolean)) {
+        const m = part.match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+        const a = m && parseInt(m[1], 10);
+        const b = m && (m[2] ? parseInt(m[2], 10) : a);
+        if (!m || a < 1 || b < a) {
+            return { error: `Invalid page range "${part}": use 1-based page positions like "1,3,5-7" or "all"` };
+        }
+        for (let n = a; n <= b; n++) if (!positions.includes(n)) positions.push(n);
+    }
+    if (positions.length === 0) return { error: 'Page range is empty' };
+    return { positions };
+}
+
+/**
+ * UXP expression resolving a built-in PDF preset. Preset names are localized
+ * ("[Smallest File Size]" is "[Dimensioni file minime]" in Italian), so after the
+ * English name the built-in presets are recognized by their settings.
+ */
+function builtInPdfPresetExpr(quality) {
+    const english = { PRESS: '[Press Quality]', PRINT: '[High Quality Print]', SCREEN: '[Smallest File Size]', DIGITAL: '[High Quality Print]' }[quality];
+    const test = {
+        SCREEN: `p.colorBitmapSamplingDPI === 100 && String(p.colorBitmapQuality) === 'LOW'`,
+        PRESS: `p.colorBitmapSamplingDPI === 300 && String(p.pdfColorSpace) === 'REPURPOSE_CMYK'`,
+        PRINT: `p.colorBitmapSamplingDPI === 300 && String(p.pdfColorSpace) === 'UNCHANGED_COLOR_SPACE'`,
+    }[quality === 'DIGITAL' ? 'PRINT' : quality];
+    return `(() => {
+                const byName = app.pdfExportPresets.itemByName(${JSON.stringify(english)});
+                if (byName.isValid) return byName;
+                for (let i = 0; i < app.pdfExportPresets.length; i++) {
+                    const p = app.pdfExportPresets.item(i);
+                    // Built-in presets have bracketed names; skip the PDF/X ones.
+                    if (!/^\\[.*\\]$/.test(p.name) || String(p.standardsCompliance) !== 'NONE') continue;
+                    try { if (${test}) return p; } catch (e) {}
+                }
+                return null;
+            })()`;
+}
+
 export class ExportHandlers {
     /**
      * Export document to PDF
@@ -17,6 +64,7 @@ export class ExportHandlers {
             quality = 'PRINT',
             includeBleed = false,
             includeMarks = false,
+            preset: presetName,
         } = args;
 
         // Built-in InDesign preset names guaranteed present across versions.
@@ -30,8 +78,17 @@ export class ExportHandlers {
         if (!isAbsolute(String(filePath || ''))) {
             return formatErrorResponse(`filePath must be absolute: ${filePath}`, "Export PDF");
         }
-        const preset = presetMap[quality] || presetMap.PRINT;
-        const pageRange = pages === 'all' ? 'All' : pages;
+        if (!presetMap[quality]) {
+            return formatErrorResponse('Invalid quality. Use: ' + Object.keys(presetMap).join(', '), "Export PDF");
+        }
+        const parsed = parsePagePositions(pages);
+        if (parsed.error) return formatErrorResponse(parsed.error, "Export PDF");
+        // "+n" addresses absolute page positions, so section numbering cannot pick other pages.
+        const pageRange = parsed.positions ? parsed.positions.map(n => '+' + n).join(',') : 'All';
+        const presetExpr = presetName
+            ? `(() => { const p = app.pdfExportPresets.itemByName(${JSON.stringify(presetName)}); return p.isValid ? p : null; })()`
+            : builtInPdfPresetExpr(quality);
+        const presetLabel = presetName || presetMap[quality];
 
         const code = `
             const { ExportFormat } = require('indesign');
@@ -39,10 +96,17 @@ export class ExportHandlers {
                 return { success: false, error: 'No document open' };
             }
             const doc = app.activeDocument;
+            const positions = ${JSON.stringify(parsed.positions)};
+            if (positions) {
+                const outOfRange = positions.filter(n => n > doc.pages.length);
+                if (outOfRange.length) return { success: false, error: 'Pages out of range (document has ' + doc.pages.length + ' pages): ' + outOfRange.join(', ') };
+            }
             const prefs = app.pdfExportPreferences;
-            const presetObj = app.pdfExportPresets.itemByName(${JSON.stringify(preset)});
-            if (!presetObj.isValid) {
-                return { success: false, error: 'PDF preset not found: ' + ${JSON.stringify(preset)} };
+            const presetObj = ${presetExpr};
+            if (!presetObj) {
+                const names = [];
+                for (let i = 0; i < app.pdfExportPresets.length; i++) names.push(app.pdfExportPresets.item(i).name);
+                return { success: false, error: 'PDF preset not found: ' + ${JSON.stringify(presetLabel)} + '. Available: ' + names.join(', ') };
             }
             // Copy the preset into the app prefs and export WITHOUT a preset argument:
             // a preset passed to the export overrides pageRange/bleed/marks (bleed was
@@ -82,7 +146,7 @@ export class ExportHandlers {
                 if (alerts.length) {
                     return { success: false, error: 'Export finished with alerts: ' + alerts.join('; ') };
                 }
-                return { success: true, message: 'PDF exported to ' + ${JSON.stringify(filePath)}, pages: ${JSON.stringify(pageRange)}, presetPropsNotCopied: notCopied };
+                return { success: true, message: 'PDF exported to ' + ${JSON.stringify(filePath)} + ' with preset ' + presetObj.name + ' (pages: ' + ${JSON.stringify(pages)} + ')', presetPropsNotCopied: notCopied };
             } catch(e) {
                 return { success: false, error: 'Export failed: ' + e.message };
             } finally {
@@ -132,25 +196,9 @@ export class ExportHandlers {
         if (!['JPEG', 'JPG', 'PNG'].includes(fmt)) {
             return formatErrorResponse(`Unsupported format: ${format}. InDesign exports pages as JPEG or PNG.`, "Export Images");
         }
-        let positions = null; // 1-based page positions; null = all pages
-        if (range.toLowerCase() !== 'all') {
-            positions = [];
-            for (const part of range.split(',').map(s => s.trim()).filter(Boolean)) {
-                const m = part.match(/^(\d+)(?:\s*-\s*(\d+))?$/);
-                const a = m && parseInt(m[1], 10);
-                const b = m && (m[2] ? parseInt(m[2], 10) : a);
-                if (!m || a < 1 || b < a) {
-                    return formatErrorResponse(
-                        `Invalid page range "${part}": use 1-based positions like "1,3,5-7" or "all"`,
-                        "Export Images"
-                    );
-                }
-                for (let n = a; n <= b; n++) if (!positions.includes(n)) positions.push(n);
-            }
-            if (positions.length === 0) {
-                return formatErrorResponse('Page range is empty', "Export Images");
-            }
-        }
+        const parsed = parsePagePositions(range);
+        if (parsed.error) return formatErrorResponse(parsed.error, "Export Images");
+        const positions = parsed.positions; // 1-based page positions; null = all pages
         const isPng = fmt === 'PNG';
         const ext = isPng ? 'png' : 'jpg';
         // 1-100 quality mapped onto InDesign's four quality steps.

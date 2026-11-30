@@ -244,9 +244,9 @@ export class DocumentHandlers {
             ${filePath
                 ? `await doc.save(${JSON.stringify(filePath)});`
                 : `
-            let savedPath = null;
-            try { const fp = await doc.filePath; savedPath = fp ? String(fp) : null; } catch(e) {}
-            if (!savedPath || savedPath === 'null') {
+            // doc.saved, not doc.filePath: in UXP on Windows the filePath getter rejects
+            // for some saved locations (e.g. under %TEMP%), which read as "never saved".
+            if (!doc.saved) {
                 return { success: false, error: 'Document has never been saved. Provide a filePath to save to a new location.' };
             }
             await doc.save();`
