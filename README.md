@@ -167,6 +167,9 @@ Current status: **27/27 passing** across all handler categories.
 ### Layers
 `get_document_layers` `create_layer` `set_layer_properties` `organize_document_layers`
 
+### Spreads
+`list_spreads` `get_spread_info` `duplicate_spread`
+
 ### Page Items
 `get_page_item_info` `select_page_item` `move_page_item` `resize_page_item` `set_page_item_properties` `duplicate_page_item` `delete_page_item` `list_page_items`
 

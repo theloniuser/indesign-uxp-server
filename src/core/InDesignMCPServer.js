@@ -12,6 +12,7 @@ import {
     GraphicsHandlers,
     GroupHandlers,
     LayerHandlers,
+    SpreadHandlers,
     HelpHandlers,
     MasterSpreadHandlers,
     PageHandlers,
@@ -92,6 +93,9 @@ export class InDesignMCPServer {
             case 'organize_document_layers': return await LayerHandlers.organizeDocumentLayers(args);
             case 'create_layer': return await LayerHandlers.createLayer(args);
             case 'set_layer_properties': return await LayerHandlers.setLayerProperties(args);
+            case 'list_spreads': return await SpreadHandlers.listSpreads();
+            case 'get_spread_info': return await SpreadHandlers.getSpreadInfo(args);
+            case 'duplicate_spread': return await SpreadHandlers.duplicateSpread(args);
 
             // Document Hyperlinks & Interactivity
             case 'get_document_hyperlinks': return await DocumentHandlers.getDocumentHyperlinks(args);

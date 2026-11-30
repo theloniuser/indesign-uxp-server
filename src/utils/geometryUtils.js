@@ -59,14 +59,14 @@ export function measurement(value) {
  * @param {string} itemVar
  * @returns {string}
  */
-export function boundsMmExpr(itemVar) {
+export function boundsMmExpr(itemVar, prop = 'geometricBounds') {
     return `(() => {
                 const vp = doc.viewPreferences;
                 const h = vp.horizontalMeasurementUnits, v = vp.verticalMeasurementUnits;
                 const { MeasurementUnits } = require('indesign');
                 vp.horizontalMeasurementUnits = MeasurementUnits.MILLIMETERS;
                 vp.verticalMeasurementUnits = MeasurementUnits.MILLIMETERS;
-                try { return ${itemVar}.geometricBounds.map(n => Math.round(n * 100) / 100); }
+                try { return ${itemVar}[${JSON.stringify(prop)}].map(n => Math.round(n * 100) / 100); }
                 catch (e) { return null; }
                 finally { vp.horizontalMeasurementUnits = h; vp.verticalMeasurementUnits = v; }
             })()`;
