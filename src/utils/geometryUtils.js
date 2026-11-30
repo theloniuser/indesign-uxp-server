@@ -71,3 +71,48 @@ export function boundsMmExpr(itemVar, prop = 'geometricBounds') {
                 finally { vp.horizontalMeasurementUnits = h; vp.verticalMeasurementUnits = v; }
             })()`;
 }
+
+/**
+ * UXP expression: an item's geometricBounds [top, left, bottom, right] in mm,
+ * measured from the top-left corner of the item's page. With the default spread
+ * ruler origin, raw coordinates on a right-hand page start at the spread's left
+ * edge; these do not. Items on the pasteboard keep ruler coordinates.
+ * `doc` must be in scope.
+ * @param {string} itemVar
+ * @returns {string}
+ */
+export function pageBoundsMmExpr(itemVar, prop = 'geometricBounds') {
+    return `(() => {
+                const vp = doc.viewPreferences;
+                const h = vp.horizontalMeasurementUnits, v = vp.verticalMeasurementUnits;
+                const { MeasurementUnits } = require('indesign');
+                vp.horizontalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+                vp.verticalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+                try {
+                    const b = ${itemVar}[${JSON.stringify(prop)}];
+                    let o = [0, 0];
+                    try { const p = ${itemVar}.parentPage; if (p && p.isValid) o = [p.bounds[0], p.bounds[1]]; } catch (e) {}
+                    return [b[0] - o[0], b[1] - o[1], b[2] - o[0], b[3] - o[1]].map(n => Math.round(n * 100) / 100);
+                }
+                catch (e) { return null; }
+                finally { vp.horizontalMeasurementUnits = h; vp.verticalMeasurementUnits = v; }
+            })()`;
+}
+
+/**
+ * UXP expression for geometricBounds of a box given in points relative to the
+ * page `pageVar`. Use inside withPointsUnitsSnippet (page.bounds are then points).
+ * @returns {string}
+ */
+export function onPageBoundsExpr(pageVar, yPt, xPt, y2Pt, x2Pt) {
+    return `[${pageVar}.bounds[0] + ${yPt}, ${pageVar}.bounds[1] + ${xPt}, ${pageVar}.bounds[0] + ${y2Pt}, ${pageVar}.bounds[1] + ${x2Pt}]`;
+}
+
+/**
+ * UXP expression for a point [x, y] given in points relative to the page
+ * `pageVar`, for move() and place(). Use inside withPointsUnitsSnippet.
+ * @returns {string}
+ */
+export function onPagePointExpr(pageVar, xPt, yPt) {
+    return `[${pageVar}.bounds[1] + ${xPt}, ${pageVar}.bounds[0] + ${yPt}]`;
+}

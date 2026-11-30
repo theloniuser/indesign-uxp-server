@@ -9,7 +9,7 @@
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { pageSnippet } from '../utils/targetUtils.js';
-import { mmToPt, withPointsUnitsSnippet, boundsMmExpr } from '../utils/geometryUtils.js';
+import { mmToPt, withPointsUnitsSnippet, pageBoundsMmExpr } from '../utils/geometryUtils.js';
 
 /** UXP statements: `tocStories` = the document's TOC stories. */
 const TOC_STORIES_SNIPPET = `
@@ -25,7 +25,7 @@ const TOC_INFO_FN = `((s) => {
                 const frames = [];
                 for (const f of s.textContainers) {
                     let page = null; try { page = f.parentPage ? f.parentPage.name : null; } catch (e) {}
-                    frames.push({ itemId: f.id, page, geometricBoundsMm: ${boundsMmExpr('f')} });
+                    frames.push({ itemId: f.id, page, geometricBoundsMm: ${pageBoundsMmExpr('f')} });
                 }
                 const last = s.textContainers[s.textContainers.length - 1];
                 const lines = String(s.contents).split('\\r').filter(l => l.trim() !== '');

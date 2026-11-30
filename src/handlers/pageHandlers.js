@@ -6,6 +6,7 @@ import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 import { pageSnippet } from '../utils/targetUtils.js';
+import { mmToPt, withPointsUnitsSnippet, onPageBoundsExpr } from '../utils/geometryUtils.js';
 
 export class PageHandlers {
     /**
@@ -310,15 +311,24 @@ export class PageHandlers {
      */
     static async placeFileOnPage(args) {
         const { pageIndex, filePath, x = 10, y = 10, layerName, showingOptions = false, autoflowing = false } = args;
+        if (typeof filePath !== 'string' || !filePath) return formatErrorResponse('filePath is required', "Place File on Page");
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return formatErrorResponse('x and y must be numbers in mm', "Place File on Page");
 
+        // Page.place(fileName, placePoint, destinationLayer, showingOptions, autoflowing):
+        // the layer is the third argument (showingOptions used to be passed there, so
+        // every call failed). placePoint is already measured from the page itself.
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
-            ${layerName !== undefined ? `const layer = doc.layers.itemByName(${JSON.stringify(layerName)});` : ''}
-            const placedItems = page.place(${JSON.stringify(filePath)}, [${x}, ${y}], ${showingOptions}, ${autoflowing}${layerName !== undefined ? ', layer' : ''});
-            return { success: true, itemCount: placedItems ? placedItems.length : 1 };
+            ${pageSnippet(pageIndex)}
+            let layer;
+            ${layerName !== undefined ? `layer = doc.layers.itemByName(${JSON.stringify(layerName)});
+            if (!layer.isValid) return { success: false, error: 'Layer not found: ' + ${JSON.stringify(layerName)} };` : ''}
+            let placedItems;
+            ${withPointsUnitsSnippet(`placedItems = page.place(${JSON.stringify(filePath)}, [${mmToPt(x)}, ${mmToPt(y)}], layer, ${showingOptions === true}, ${autoflowing === true});`)}
+            const items = placedItems ? Array.from(placedItems) : [];
+            const frames = items.map(it => { try { return it.parent && it.parent.constructorName !== 'Page' && it.parent.constructorName !== 'Spread' ? it.parent : it; } catch (e) { return it; } });
+            return { success: true, itemCount: items.length, itemIds: frames.map(f => f.id) };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -328,19 +338,33 @@ export class PageHandlers {
     }
 
     /**
-     * Place XML content on a page
+     * Place an XML element on a page
      */
     static async placeXmlOnPage(args) {
-        const { pageIndex, xmlElementName, x = 10, y = 10, autoflowing = false } = args;
+        const { pageIndex, xmlElementName, x = 10, y = 10, width = 100, height = 50 } = args;
+        if (typeof xmlElementName !== 'string' || !/^[A-Za-z_][\w.-]*$/.test(xmlElementName)) {
+            return formatErrorResponse('xmlElementName must be an XML tag name', "Place XML on Page");
+        }
+        if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return formatErrorResponse('x, y, width and height must be numbers in mm (width and height > 0)', "Place XML on Page");
 
+        // Page.placeXML() put an empty frame at an unrelated position, so the tool creates
+        // the text frame itself and places the element into it with XMLElement.placeXML().
+        // The element is found anywhere in the structure, not only at the root.
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
-            const xmlElement = doc.xmlElements.itemByName(${JSON.stringify(xmlElementName)});
-            const placedItem = page.place(xmlElement, [${x}, ${y}], false, ${autoflowing});
-            return { success: true };
+            ${pageSnippet(pageIndex)}
+            const root = doc.xmlElements.item(0);
+            let xmlElement = null;
+            if (root.markupTag.name === ${JSON.stringify(xmlElementName)}) xmlElement = root;
+            else { const found = root.evaluateXPathExpression('//' + ${JSON.stringify(xmlElementName)}); if (found && found.length) xmlElement = found[0]; }
+            if (!xmlElement) return { success: false, error: 'No XML element with tag ' + ${JSON.stringify(xmlElementName)} };
+            const frame = page.textFrames.add();
+            ${withPointsUnitsSnippet(`frame.geometricBounds = ${onPageBoundsExpr('page', mmToPt(y), mmToPt(x), mmToPt(y + height), mmToPt(x + width))};`)}
+            frame.strokeColor = ${NONE_SWATCH_EXPR};
+            try { xmlElement.placeXML(frame); }
+            catch (e) { frame.remove(); return { success: false, error: 'Could not place the XML element: ' + e.message }; }
+            return { success: true, itemId: frame.id, overflows: frame.overflows };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -551,10 +575,9 @@ export class PageHandlers {
             if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
             const page = doc.pages.item(${pageIndex});
             const pageBounds = page.bounds;
-            const pageWidth = pageBounds[3] - pageBounds[1];
-            const pageHeight = pageBounds[2] - pageBounds[0];
             const backgroundRect = page.rectangles.add();
-            backgroundRect.geometricBounds = [0, 0, pageHeight, pageWidth];
+            // page.bounds, not [0, 0, h, w]: on a right-hand page that would cover the left one.
+            backgroundRect.geometricBounds = pageBounds;
             backgroundRect.strokeColor = ${NONE_SWATCH_EXPR}; // no inherited document stroke (issue #6)
             ${colorResolverSnippet('_bgColor', backgroundColor)}
             if (!_bgColor) {

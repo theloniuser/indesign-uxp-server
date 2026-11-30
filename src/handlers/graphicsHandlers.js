@@ -5,7 +5,7 @@ import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse, escapeJsxString } from '../utils/stringUtils.js';
 import { sessionManager } from '../core/sessionManager.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
-import { mmToPt, withPointsUnitsSnippet } from '../utils/geometryUtils.js';
+import { mmToPt, withPointsUnitsSnippet, onPageBoundsExpr, pageBoundsMmExpr } from '../utils/geometryUtils.js';
 import { pageSnippet, pageItemSnippet, itemByIdSnippet, itemLocationExpr } from '../utils/targetUtils.js';
 import { styleLookupExpr, styleLookupSnippet, stylePathFnExpr } from '../utils/styleUtils.js';
 import { strokeWeightValue, resolveStrokeSnippet, applyStrokeSnippet, isNoStroke, NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
@@ -68,7 +68,7 @@ export class GraphicsHandlers {
                 ${resolveStrokeSnippet('_stroke', strokeColor)}
                 const rect = page.rectangles.add();
                 ${withPointsUnitsSnippet(`
-                rect.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];
+                rect.geometricBounds = ${onPageBoundsExpr('page', _yPt, _xPt, _y2Pt, _x2Pt)};
                 if (${_cornerRadiusPt} > 0) {
                     const { CornerOptions } = require('indesign');
                     rect.topLeftCornerOption = CornerOptions.roundedCorner;
@@ -162,7 +162,7 @@ export class GraphicsHandlers {
             try {
                 ${resolveStrokeSnippet('_stroke', strokeColor)}
                 const ellipse = page.ovals.add();
-                ${withPointsUnitsSnippet(`ellipse.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+                ${withPointsUnitsSnippet(`ellipse.geometricBounds = ${onPageBoundsExpr('page', _yPt, _xPt, _y2Pt, _x2Pt)};`)}
 
                 ${colorResolverSnippet('_fillColor', fillColor)}
                 if (_fillColor) ellipse.fillColor = _fillColor;
@@ -239,7 +239,7 @@ export class GraphicsHandlers {
             try {
                 ${resolveStrokeSnippet('_stroke', strokeColor)}
                 const polygon = page.polygons.add();
-                ${withPointsUnitsSnippet(`polygon.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+                ${withPointsUnitsSnippet(`polygon.geometricBounds = ${onPageBoundsExpr('page', _yPt, _xPt, _y2Pt, _x2Pt)};`)}
                 polygon.numberOfSides = ${sides};
 
                 ${colorResolverSnippet('_fillColor', fillColor)}
@@ -330,7 +330,7 @@ export class GraphicsHandlers {
                 catch(e) { page = doc.pages.item(0); }
             }
             const rect = page.rectangles.add();
-            ${withPointsUnitsSnippet(`rect.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+            ${withPointsUnitsSnippet(`rect.geometricBounds = ${onPageBoundsExpr('page', _yPt, _xPt, _y2Pt, _x2Pt)};`)}
             // No inherited document stroke; an object style applied below may still set one.
             rect.strokeColor = ${NONE_SWATCH_EXPR};
 
@@ -595,8 +595,8 @@ export class GraphicsHandlers {
                     imageTypeName: graphic.imageTypeName || '',
                     actualPpi: graphic.actualPpi || [],
                     effectivePpi: graphic.effectivePpi || [],
-                    geometricBounds: graphic.geometricBounds || [],
-                    visibleBounds: graphic.visibleBounds || []
+                    geometricBoundsMm: ${pageBoundsMmExpr('graphic')},
+                    visibleBoundsMm: ${pageBoundsMmExpr('graphic', 'visibleBounds')}
                 };
             } catch(e) {
                 return { success: false, error: 'Error getting image information: ' + e.message };
@@ -614,8 +614,8 @@ export class GraphicsHandlers {
                 `  Image Type: ${result.imageTypeName}`,
                 `  Actual PPI: ${Array.isArray(result.actualPpi) ? result.actualPpi.join(', ') : result.actualPpi}`,
                 `  Effective PPI: ${Array.isArray(result.effectivePpi) ? result.effectivePpi.join(', ') : result.effectivePpi}`,
-                `  Geometric Bounds: ${Array.isArray(result.geometricBounds) ? result.geometricBounds.join(', ') : result.geometricBounds}`,
-                `  Visible Bounds: ${Array.isArray(result.visibleBounds) ? result.visibleBounds.join(', ') : result.visibleBounds}`
+                `  Image bounds (mm, from the page, top/left/bottom/right): ${(result.geometricBoundsMm || []).join(', ')}`,
+                `  Visible bounds (mm, from the page): ${(result.visibleBoundsMm || []).join(', ')}`
             ];
             return formatResponse(lines.join('\n'), "Get Image Info");
         }

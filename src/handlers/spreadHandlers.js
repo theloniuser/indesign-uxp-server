@@ -7,7 +7,7 @@
  */
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
-import { boundsMmExpr } from '../utils/geometryUtils.js';
+import { boundsMmExpr, pageBoundsMmExpr } from '../utils/geometryUtils.js';
 
 const POSITIONS = ['AFTER', 'BEFORE', 'AT_END', 'AT_BEGINNING'];
 
@@ -100,7 +100,7 @@ export class SpreadHandlers {
                 try { page = it.parentPage ? it.parentPage.name : null; } catch (e) {}
                 try { layer = it.itemLayer.name; } catch (e) {}
                 if (it.constructorName === 'TextFrame') { const s = String(it.contents || ''); text = s.length > 80 ? s.slice(0, 80) + '…' : s; }
-                info.topLevelItems.push({ itemId: it.id, type: it.constructorName, page, layer, geometricBoundsMm: ${boundsMmExpr('it')}, text });
+                info.topLevelItems.push({ itemId: it.id, type: it.constructorName, page, layer, geometricBoundsMm: ${pageBoundsMmExpr('it')}, text });
             }
             return { success: true, ...info };
         `;

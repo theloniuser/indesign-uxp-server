@@ -14,8 +14,8 @@ export const contentToolDefinitions = [
             type: 'object',
             properties: {
                 content: { type: 'string', description: 'Text content for the frame' },
-                x: { type: 'number', description: 'X position in mm', default: 10 },
-                y: { type: 'number', description: 'Y position in mm', default: 10 },
+                x: { type: 'number', description: 'X position in mm, from the left edge of the page', default: 10 },
+                y: { type: 'number', description: 'Y position in mm, from the top edge of the page', default: 10 },
                 width: { type: 'number', description: 'Width in mm', default: 100 },
                 height: { type: 'number', description: 'Height in mm', default: 50 },
                 pageIndex: { type: 'number', description: 'Page index (0-based). Omit to use the active page in InDesign.' },
@@ -77,8 +77,8 @@ export const contentToolDefinitions = [
             properties: {
                 rows: { type: 'number', description: 'Number of rows', default: 3 },
                 columns: { type: 'number', description: 'Number of columns', default: 3 },
-                x: { type: 'number', description: 'X position in mm' },
-                y: { type: 'number', description: 'Y position in mm' },
+                x: { type: 'number', description: 'X position in mm, from the left edge of the page' },
+                y: { type: 'number', description: 'Y position in mm, from the top edge of the page' },
                 width: { type: 'number', description: 'Table width in mm' },
                 height: { type: 'number', description: 'Table height in mm' },
                 pageIndex: { type: 'number', description: 'Page index (0-based). Omit to use the active page in InDesign.' },
@@ -112,8 +112,8 @@ export const contentToolDefinitions = [
             type: 'object',
             properties: {
                 filePath: { type: 'string', description: 'Path to the image file' },
-                x: { type: 'number', description: 'X position in mm', default: 10 },
-                y: { type: 'number', description: 'Y position in mm', default: 10 },
+                x: { type: 'number', description: 'X position in mm, from the left edge of the page', default: 10 },
+                y: { type: 'number', description: 'Y position in mm, from the top edge of the page', default: 10 },
                 width: { type: 'number', description: 'Width in mm' },
                 height: { type: 'number', description: 'Height in mm' },
                 pageIndex: { type: 'number', description: 'Page index (0-based). Omit to use the active page in InDesign.' },
@@ -161,8 +161,8 @@ export const contentToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                x: { type: 'number', description: 'X position in mm' },
-                y: { type: 'number', description: 'Y position in mm' },
+                x: { type: 'number', description: 'X position in mm, from the left edge of the page' },
+                y: { type: 'number', description: 'Y position in mm, from the top edge of the page' },
                 width: { type: 'number', description: 'Width in mm' },
                 height: { type: 'number', description: 'Height in mm' },
                 pageIndex: { type: 'number', description: 'Page index (0-based). Omit to use the active page in InDesign.' },
@@ -180,8 +180,8 @@ export const contentToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                x: { type: 'number', description: 'X position in mm' },
-                y: { type: 'number', description: 'Y position in mm' },
+                x: { type: 'number', description: 'X position in mm, from the left edge of the page' },
+                y: { type: 'number', description: 'Y position in mm, from the top edge of the page' },
                 width: { type: 'number', description: 'Width in mm' },
                 height: { type: 'number', description: 'Height in mm' },
                 pageIndex: { type: 'number', description: 'Page index (0-based). Omit to use the active page in InDesign.' },
@@ -198,8 +198,8 @@ export const contentToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                x: { type: 'number', description: 'X position in mm' },
-                y: { type: 'number', description: 'Y position in mm' },
+                x: { type: 'number', description: 'X position in mm, from the left edge of the page' },
+                y: { type: 'number', description: 'Y position in mm, from the top edge of the page' },
                 width: { type: 'number', description: 'Width in mm' },
                 height: { type: 'number', description: 'Height in mm' },
                 pageIndex: { type: 'number', description: 'Page index (0-based). Omit to use the active page in InDesign.' },

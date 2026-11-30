@@ -56,11 +56,11 @@ export const pageItemGroupToolDefinitions = [
                 ...itemTargetSchemaProperties,
                 x: {
                     type: 'number',
-                    description: 'X of the top-left corner in mm, from the ruler origin'
+                    description: "X of the top-left corner in mm, from the left edge of the item's page"
                 },
                 y: {
                     type: 'number',
-                    description: 'Y of the top-left corner in mm, from the ruler origin'
+                    description: "Y of the top-left corner in mm, from the top edge of the item's page"
                 }
             },
             required: ['x', 'y']
@@ -135,11 +135,11 @@ export const pageItemGroupToolDefinitions = [
                 ...itemTargetSchemaProperties,
                 x: {
                     type: 'number',
-                    description: 'X of the copy\'s top-left corner in mm, from the ruler origin'
+                    description: "X of the copy's top-left corner in mm, from the left edge of the original's page"
                 },
                 y: {
                     type: 'number',
-                    description: 'Y of the copy\'s top-left corner in mm, from the ruler origin'
+                    description: "Y of the copy's top-left corner in mm, from the top edge of the original's page"
                 }
             },
             required: ['x', 'y']
@@ -158,7 +158,7 @@ export const pageItemGroupToolDefinitions = [
     },
     {
         name: 'list_page_items',
-        description: 'List all page items on a page, including items inside groups and frames, with their itemId, type, parent and bounds in mm',
+        description: 'List all page items on a page, including items inside groups and frames, with their itemId, type, parent and bounds in mm from the top-left of their page',
         inputSchema: {
             type: 'object',
             properties: {

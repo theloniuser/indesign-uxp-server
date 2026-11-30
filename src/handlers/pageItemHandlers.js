@@ -6,7 +6,7 @@ import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { strokeWeightValue, isNoStroke, NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 import { pageSnippet, anyPageItemSnippet, itemLocationExpr } from '../utils/targetUtils.js';
-import { mmToPt, withPointsUnitsSnippet, boundsMmExpr } from '../utils/geometryUtils.js';
+import { mmToPt, withPointsUnitsSnippet, pageBoundsMmExpr, onPagePointExpr } from '../utils/geometryUtils.js';
 
 export class PageItemHandlers {
     /**
@@ -36,7 +36,7 @@ export class PageItemHandlers {
                 visible: item.visible,
                 locked: item.locked,
                 layer: (() => { try { return item.itemLayer.name; } catch(e) { return null; } })(),
-                geometricBoundsMm: ${boundsMmExpr('item')},
+                geometricBoundsMm: ${pageBoundsMmExpr('item')},
                 fillColorName,
                 strokeColorName,
                 strokeWeight
@@ -87,8 +87,10 @@ export class PageItemHandlers {
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
-            ${withPointsUnitsSnippet(`item.move([${mmToPt(x)}, ${mmToPt(y)}]);`)}
-            return { success: true, ...${itemLocationExpr('item')}, geometricBoundsMm: ${boundsMmExpr('item')} };
+            // From the item's own page (or the ruler origin for an item on the pasteboard).
+            const _origin = (() => { try { const p = item.parentPage; return p && p.isValid ? p : null; } catch (e) { return null; } })();
+            ${withPointsUnitsSnippet(`item.move(_origin ? ${onPagePointExpr('_origin', mmToPt(x), mmToPt(y))} : [${mmToPt(x)}, ${mmToPt(y)}]);`)}
+            return { success: true, ...${itemLocationExpr('item')}, geometricBoundsMm: ${pageBoundsMmExpr('item')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -119,7 +121,7 @@ export class PageItemHandlers {
             ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
             const { CoordinateSpaces, AnchorPoint, ResizeMethods } = require('indesign');
             item.resize(CoordinateSpaces.INNER_COORDINATES, AnchorPoint.${anchorPoint}, ResizeMethods.REPLACING_CURRENT_DIMENSIONS_WITH, [${mmToPt(width)}, ${mmToPt(height)}]);
-            return { success: true, ...${itemLocationExpr('item')}, geometricBoundsMm: ${boundsMmExpr('item')} };
+            return { success: true, ...${itemLocationExpr('item')}, geometricBoundsMm: ${pageBoundsMmExpr('item')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -200,9 +202,10 @@ export class PageItemHandlers {
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
+            const _origin = (() => { try { const p = item.parentPage; return p && p.isValid ? p : null; } catch (e) { return null; } })();
             const newItem = item.duplicate();
-            ${withPointsUnitsSnippet(`newItem.move([${mmToPt(x)}, ${mmToPt(y)}]);`)}
-            return { success: true, sourceItemId: item.id, ...${itemLocationExpr('newItem')}, geometricBoundsMm: ${boundsMmExpr('newItem')} };
+            ${withPointsUnitsSnippet(`newItem.move(_origin ? ${onPagePointExpr('_origin', mmToPt(x), mmToPt(y))} : [${mmToPt(x)}, ${mmToPt(y)}]);`)}
+            return { success: true, sourceItemId: item.id, ...${itemLocationExpr('newItem')}, geometricBoundsMm: ${pageBoundsMmExpr('newItem')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -256,7 +259,7 @@ export class PageItemHandlers {
                     parentId,
                     visible: item.visible,
                     locked: item.locked,
-                    geometricBoundsMm: ${boundsMmExpr('item')}
+                    geometricBoundsMm: ${pageBoundsMmExpr('item')}
                 });
             }
             return { success: true, pageIndex: _pageIndex, pageName: page.name, count: items.length, items };

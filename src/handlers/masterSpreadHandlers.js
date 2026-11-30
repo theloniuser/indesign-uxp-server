@@ -4,7 +4,7 @@
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { colorResolverSnippet, uiColorExpr } from '../utils/colorUtils.js';
-import { mmToPt, withPointsUnitsSnippet, measurement } from '../utils/geometryUtils.js';
+import { mmToPt, withPointsUnitsSnippet, measurement, onPageBoundsExpr, pageBoundsMmExpr } from '../utils/geometryUtils.js';
 import { strokeWeightValue, resolveStrokeSnippet, applyStrokeSnippet, NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 
 export class MasterSpreadHandlers {
@@ -197,7 +197,8 @@ export class MasterSpreadHandlers {
             fontStyle,
             textColor,
             alignment = "LEFT_ALIGN",
-            isPrimaryTextFrame = false
+            isPrimaryTextFrame = false,
+            masterPageIndex = 0
         } = args;
 
         // A primary text frame must stay empty: InDesign drops the primary status as
@@ -228,9 +229,11 @@ export class MasterSpreadHandlers {
             const masterSpread = doc.masterSpreads.itemByName(${JSON.stringify(masterName)});
             if (!masterSpread.isValid) return { success: false, error: 'Master spread not found: ' + ${JSON.stringify(masterName)} };
             const { Justification } = require('indesign');
-            const page = masterSpread.pages.item(0);
+            const _mp = ${JSON.stringify(masterPageIndex)};
+            if (!Number.isInteger(_mp) || _mp < 0 || _mp >= masterSpread.pages.length) return { success: false, error: 'masterPageIndex ' + _mp + ' is out of range: the master has ' + masterSpread.pages.length + ' page(s) (0 = left/first)' };
+            const page = masterSpread.pages.item(_mp);
             const textFrame = page.textFrames.add();
-            ${withPointsUnitsSnippet(`textFrame.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+            ${withPointsUnitsSnippet(`textFrame.geometricBounds = ${onPageBoundsExpr('page', _yPt, _xPt, _y2Pt, _x2Pt)};`)}
             textFrame.strokeColor = ${NONE_SWATCH_EXPR}; // no inherited document stroke (issue #6)
             const notes = [];
             ${isPrimaryTextFrame ? `try { masterSpread.primaryTextFrame = textFrame; } catch(e) { notes.push('not set as primary text frame: ' + e.message); }` : ''}
@@ -245,7 +248,7 @@ export class MasterSpreadHandlers {
             return {
                 success: true,
                 id: textFrame.id,
-                geometricBounds: textFrame.geometricBounds,
+                geometricBoundsMm: ${pageBoundsMmExpr('textFrame')},
                 primaryTextFrame: ${isPrimaryTextFrame ? 'masterSpread.primaryTextFrame && masterSpread.primaryTextFrame.id === textFrame.id' : 'false'},
                 notes
             };
@@ -271,7 +274,8 @@ export class MasterSpreadHandlers {
             strokeColor,
             strokeWidth,
             strokeWeight,   // older name, still accepted
-            cornerRadius = 0
+            cornerRadius = 0,
+            masterPageIndex = 0
         } = args;
         const stroke = strokeWeightValue(strokeWidth ?? strokeWeight ?? 1);
         if (stroke.error) return formatErrorResponse(stroke.error, "Create Master Rectangle");
@@ -289,10 +293,12 @@ export class MasterSpreadHandlers {
             const doc = app.activeDocument;
             const masterSpread = doc.masterSpreads.itemByName(${JSON.stringify(masterName)});
             if (!masterSpread.isValid) return { success: false, error: 'Master spread not found: ' + ${JSON.stringify(masterName)} };
-            const page = masterSpread.pages.item(0);
+            const _mp = ${JSON.stringify(masterPageIndex)};
+            if (!Number.isInteger(_mp) || _mp < 0 || _mp >= masterSpread.pages.length) return { success: false, error: 'masterPageIndex ' + _mp + ' is out of range: the master has ' + masterSpread.pages.length + ' page(s) (0 = left/first)' };
+            const page = masterSpread.pages.item(_mp);
             ${resolveStrokeSnippet('_stroke', strokeColor)}
             const rectangle = page.rectangles.add();
-            ${withPointsUnitsSnippet(`rectangle.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+            ${withPointsUnitsSnippet(`rectangle.geometricBounds = ${onPageBoundsExpr('page', _yPt, _xPt, _y2Pt, _x2Pt)};`)}
             ${colorResolverSnippet('_fillColor', fillColor)}
             if (_fillColor) rectangle.fillColor = _fillColor;
             ${applyStrokeSnippet('rectangle', '_stroke', stroke.value)}
@@ -305,7 +311,7 @@ export class MasterSpreadHandlers {
             return {
                 success: true,
                 id: rectangle.id,
-                geometricBounds: rectangle.geometricBounds
+                geometricBoundsMm: ${pageBoundsMmExpr('rectangle')}
             };
         `;
 
