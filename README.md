@@ -121,7 +121,8 @@ node tests/test-uxp-handlers.js
 # Full suite (27 tests across all handler categories)
 node tests/test-all-handlers.js
 
-# Static check, no InDesign needed: advertised tools match the server's dispatch
+# Static check, no InDesign needed: advertised tools match the server's dispatch,
+# and every schema parameter is read by its handler (and vice versa)
 npm run test:static
 ```
 

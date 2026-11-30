@@ -77,3 +77,35 @@ export function colorResolverSnippet(varName, colorValue) {
         } catch (e) { ${varName} = null; }
     `;
 }
+
+/**
+ * UXP expression for a UI color, as used by guides, grids and master page colors
+ * (not a swatch): a UIColors name such as "LIGHT_BLUE" (case and spaces are
+ * forgiven), a hex "#RRGGBB", or "r,g,b" with values 0-255.
+ * The name is checked inside InDesign; an unknown name throws there.
+ * @param {string|number[]} value
+ * @returns {{ expr: string } | { error: string }}
+ */
+export function uiColorExpr(value) {
+    const rgbOk = (arr) => arr.length === 3 && arr.every(n => Number.isFinite(n) && n >= 0 && n <= 255);
+    if (Array.isArray(value)) {
+        return rgbOk(value) ? { expr: JSON.stringify(value) } : { error: 'UI color array must be [r, g, b] with values 0-255' };
+    }
+    if (typeof value !== 'string' || !value.trim()) return { error: 'UI color must be a UI color name, "#RRGGBB" or "r,g,b"' };
+    const v = value.trim();
+    const hex = HEX_PATTERN.exec(v);
+    if (hex) {
+        const n = parseInt(hex[1], 16);
+        return { expr: JSON.stringify([n >> 16, (n >> 8) & 255, n & 255]) };
+    }
+    const rgb = /^\[?\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\]?$/.exec(v);
+    if (rgb) {
+        const arr = rgb.slice(1).map(Number);
+        return rgbOk(arr) ? { expr: JSON.stringify(arr) } : { error: 'UI color "r,g,b" values must be 0-255' };
+    }
+    const name = v.toUpperCase().replace(/[\s-]+/g, '_');
+    if (!/^[A-Z_]+$/.test(name)) return { error: 'Invalid UI color: ' + value };
+    return {
+        expr: `(() => { const c = require('indesign').UIColors[${JSON.stringify(name)}]; if (c === undefined) throw new Error('Unknown UI color: ' + ${JSON.stringify(value)}); return c; })()`,
+    };
+}

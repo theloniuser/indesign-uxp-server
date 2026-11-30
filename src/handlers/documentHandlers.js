@@ -7,6 +7,8 @@ import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { sessionManager } from '../core/sessionManager.js';
 import { stylePathFnExpr } from '../utils/styleUtils.js';
+import { uiColorExpr } from '../utils/colorUtils.js';
+import { measurement } from '../utils/geometryUtils.js';
 
 export class DocumentHandlers {
     /**
@@ -1062,21 +1064,28 @@ export class DocumentHandlers {
                 return { success: false, error: 'No document open' };
             }
             const doc = app.activeDocument;
-            const safeGet = (fn) => { try { return fn(); } catch (e) { return null; } };
+            const gp = doc.gridPreferences;
+            const safeGet = (fn) => { try { const v = fn(); return Array.isArray(v) ? v : (typeof v === 'object' && v !== null ? String(v) : v); } catch (e) { return null; } };
             return {
                 success: true,
-                grid: {
-                    documentGridColor: safeGet(() => String(doc.gridPreferences.documentGridColor)),
-                    documentGridIncrement: safeGet(() => doc.gridPreferences.documentGridIncrement),
-                    documentGridSubdivision: safeGet(() => doc.gridPreferences.documentGridSubdivision),
-                    gridViewThreshold: safeGet(() => doc.gridPreferences.gridViewThreshold),
-                    gridAlignment: safeGet(() => String(doc.gridPreferences.gridAlignment))
+                units: safeGet(() => String(doc.viewPreferences.horizontalMeasurementUnits)),
+                documentGrid: {
+                    shown: safeGet(() => gp.documentGridShown),
+                    snapTo: safeGet(() => gp.documentGridSnapto),
+                    color: safeGet(() => gp.gridColor),
+                    horizontalIncrement: safeGet(() => gp.horizontalGridlineDivision),
+                    verticalIncrement: safeGet(() => gp.verticalGridlineDivision),
+                    horizontalSubdivision: safeGet(() => gp.horizontalGridSubdivision),
+                    verticalSubdivision: safeGet(() => gp.verticalGridSubdivision),
+                    inBack: safeGet(() => gp.gridsInBack)
                 },
                 baselineGrid: {
-                    baselineGridColor: safeGet(() => String(doc.gridPreferences.baselineGridColor)),
-                    baselineGridIncrement: safeGet(() => doc.gridPreferences.baselineGridIncrement),
-                    baselineGridOffset: safeGet(() => doc.gridPreferences.baselineGridOffset),
-                    baselineGridViewThreshold: safeGet(() => doc.gridPreferences.baselineGridViewThreshold)
+                    shown: safeGet(() => gp.baselineGridShown),
+                    color: safeGet(() => gp.baselineColor),
+                    increment: safeGet(() => gp.baselineDivision),
+                    offset: safeGet(() => gp.baselineStart),
+                    relativeTo: safeGet(() => gp.baselineGridRelativeOption),
+                    viewThreshold: safeGet(() => gp.baselineViewThreshold)
                 }
             };
         `;
@@ -1088,37 +1097,84 @@ export class DocumentHandlers {
     }
 
     /**
-     * Set comprehensive grid settings for the document
+     * Set grid settings for the document.
+     * The schema names map to InDesign's GridPreferences properties below. Every
+     * requested setting is applied separately and failures are reported, so a
+     * wrong value never passes as success.
      */
     static async setDocumentGridSettings(args) {
         const {
-            documentGridColor = null,
-            documentGridIncrement = null,
-            documentGridSubdivision = null,
-            baselineGridColor = null,
-            baselineGridIncrement = null,
-            baselineGridOffset = null,
-            baselineGridViewThreshold = null,
-            gridViewThreshold = null,
-            gridAlignment = null
+            documentGrid,
+            documentGridColor,
+            documentGridIncrement,
+            documentGridSubdivision,
+            baselineGrid,
+            baselineGridColor,
+            baselineGridIncrement,
+            baselineGridOffset,
+            baselineGridViewThreshold,
+            baselineGridRelativeTo
         } = args;
+
+        const settings = [];   // [schema name, property names, UXP expression]
+        const problems = [];
+        const add = (name, props, expr) => settings.push([name, props, expr]);
+        const bool = (name, value, prop) => {
+            if (value === undefined) return;
+            if (typeof value !== 'boolean') problems.push(`${name} must be true or false`);
+            else add(name, [prop], JSON.stringify(value));
+        };
+        const color = (name, value, prop) => {
+            if (value === undefined) return;
+            const c = uiColorExpr(value);
+            if (c.error) problems.push(`${name}: ${c.error}`);
+            else add(name, [prop], c.expr);
+        };
+        const length = (name, value, props) => {
+            if (value === undefined) return;
+            const m = measurement(value);
+            if (m.error) problems.push(`${name}: ${m.error}`);
+            else add(name, props, JSON.stringify(m.value));
+        };
+
+        bool('documentGrid', documentGrid, 'documentGridShown');
+        color('documentGridColor', documentGridColor, 'gridColor');
+        length('documentGridIncrement', documentGridIncrement, ['horizontalGridlineDivision', 'verticalGridlineDivision']);
+        if (documentGridSubdivision !== undefined) {
+            if (!Number.isInteger(documentGridSubdivision) || documentGridSubdivision < 1) problems.push('documentGridSubdivision must be an integer >= 1');
+            else add('documentGridSubdivision', ['horizontalGridSubdivision', 'verticalGridSubdivision'], JSON.stringify(documentGridSubdivision));
+        }
+        bool('baselineGrid', baselineGrid, 'baselineGridShown');
+        color('baselineGridColor', baselineGridColor, 'baselineColor');
+        length('baselineGridIncrement', baselineGridIncrement, ['baselineDivision']);
+        length('baselineGridOffset', baselineGridOffset, ['baselineStart']);
+        if (baselineGridViewThreshold !== undefined) {
+            if (typeof baselineGridViewThreshold !== 'number' || baselineGridViewThreshold < 5 || baselineGridViewThreshold > 4000) problems.push('baselineGridViewThreshold must be a zoom percentage between 5 and 4000');
+            else add('baselineGridViewThreshold', ['baselineViewThreshold'], JSON.stringify(baselineGridViewThreshold));
+        }
+        if (baselineGridRelativeTo !== undefined) {
+            const options = { TOP_OF_PAGE: 'TOP_OF_PAGE_OF_BASELINE_GRID_RELATIVE_OPTION', TOP_MARGIN: 'TOP_OF_MARGIN_OF_BASELINE_GRID_RELATIVE_OPTION' };
+            if (!options[baselineGridRelativeTo]) problems.push('baselineGridRelativeTo must be TOP_OF_PAGE or TOP_MARGIN');
+            else add('baselineGridRelativeTo', ['baselineGridRelativeOption'], `require('indesign').BaselineGridRelativeOption.${options[baselineGridRelativeTo]}`);
+        }
+
+        if (problems.length) return formatErrorResponse(problems.join('; '), "Set Document Grid Settings");
+        if (!settings.length) return formatErrorResponse('No grid setting given', "Set Document Grid Settings");
 
         const code = `
             if (app.documents.length === 0) {
                 return { success: false, error: 'No document open' };
             }
-            const doc = app.activeDocument;
-            const safeSet = (fn) => { try { fn(); } catch (e) {} };
-            if (${JSON.stringify(documentGridColor)} !== null) safeSet(() => { doc.gridPreferences.documentGridColor = ${JSON.stringify(documentGridColor)}; });
-            if (${JSON.stringify(documentGridIncrement)} !== null) safeSet(() => { doc.gridPreferences.documentGridIncrement = ${JSON.stringify(documentGridIncrement)}; });
-            if (${JSON.stringify(documentGridSubdivision)} !== null) safeSet(() => { doc.gridPreferences.documentGridSubdivision = ${JSON.stringify(documentGridSubdivision)}; });
-            if (${JSON.stringify(gridViewThreshold)} !== null) safeSet(() => { doc.gridPreferences.gridViewThreshold = ${JSON.stringify(gridViewThreshold)}; });
-            if (${JSON.stringify(baselineGridColor)} !== null) safeSet(() => { doc.gridPreferences.baselineGridColor = ${JSON.stringify(baselineGridColor)}; });
-            if (${JSON.stringify(baselineGridIncrement)} !== null) safeSet(() => { doc.gridPreferences.baselineGridIncrement = ${JSON.stringify(baselineGridIncrement)}; });
-            if (${JSON.stringify(baselineGridOffset)} !== null) safeSet(() => { doc.gridPreferences.baselineGridOffset = ${JSON.stringify(baselineGridOffset)}; });
-            if (${JSON.stringify(baselineGridViewThreshold)} !== null) safeSet(() => { doc.gridPreferences.baselineGridViewThreshold = ${JSON.stringify(baselineGridViewThreshold)}; });
-            if (${JSON.stringify(gridAlignment)} !== null) safeSet(() => { doc.gridPreferences.gridAlignment = ${JSON.stringify(gridAlignment)}; });
-            return { success: true, message: 'Document grid settings updated successfully' };
+            const gp = app.activeDocument.gridPreferences;
+            const applied = [], failed = [];
+            ${settings.map(([name, props, expr]) => `
+            try {
+                const v = ${expr};
+                ${props.map(p => `gp.${p} = v;`).join(' ')}
+                applied.push(${JSON.stringify(name)});
+            } catch (e) { failed.push(${JSON.stringify(name)} + ': ' + e.message); }`).join('')}
+            if (failed.length) return { success: false, error: 'Not applied: ' + failed.join('; ') + (applied.length ? '. Applied: ' + applied.join(', ') : '') };
+            return { success: true, applied };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);

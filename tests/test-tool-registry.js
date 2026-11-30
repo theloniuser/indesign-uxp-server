@@ -1,11 +1,13 @@
 /**
  * Static check, no InDesign needed: every tool advertised to MCP clients must be
- * dispatched by the server, and every dispatched tool must be advertised.
+ * dispatched by the server, and every dispatched tool must be advertised; every
+ * schema property must be read by the handler and every argument it reads declared.
  * Run: npm run test:static
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { allToolDefinitions } from '../src/types/index.js';
+import { toolParameterUsage } from './toolParams.js';
 
 const serverPath = fileURLToPath(new URL('../src/core/InDesignMCPServer.js', import.meta.url));
 const server = readFileSync(serverPath, 'utf8');
@@ -26,6 +28,26 @@ for (const t of allToolDefinitions) {
     if (missing.length) problems.push(`${t.name}: required but not in properties: ${missing.join(', ')}`);
 }
 
+// Schema properties the handler never reads are silently ignored; arguments the
+// handler reads but the schema does not declare are invisible to clients.
+// Old argument names kept so existing callers keep working:
+const ACCEPTED_ALIASES = {
+    move_page: ['newPosition'],             // position
+    export_images: ['folderPath', 'pageRange'], // outputPath, pages
+    package_document: ['folderPath'],       // outputPath
+    create_master_rectangle: ['strokeWeight'], // strokeWidth
+};
+for (const { tool, handler, declared, read } of toolParameterUsage(allToolDefinitions)) {
+    if (read === null) {
+        problems.push(`${tool}: cannot tell which arguments ${handler} reads (args passed on whole)`);
+        continue;
+    }
+    const ignored = declared.filter(p => !read.includes(p));
+    if (ignored.length) problems.push(`${tool}: declared in the schema but ignored by ${handler}: ${ignored.join(', ')}`);
+    const hidden = read.filter(p => !declared.includes(p) && !(ACCEPTED_ALIASES[tool] || []).includes(p));
+    if (hidden.length) problems.push(`${tool}: read by ${handler} but not declared in the schema: ${hidden.join(', ')}`);
+}
+
 console.log(`Tool registry: ${advertised.size} advertised, ${dispatched.size} dispatched`);
 if (problems.length) {
     for (const p of problems) console.log(`  ✗ ${p}`);
@@ -33,4 +55,5 @@ if (problems.length) {
     process.exit(1);
 }
 console.log('  ✓ advertised and dispatched tools match');
+console.log('  ✓ every schema property is read by its handler, and every argument read is declared');
 console.log('Results: 1 passed, 0 failed');

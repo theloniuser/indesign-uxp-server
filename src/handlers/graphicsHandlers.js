@@ -281,8 +281,28 @@ export class GraphicsHandlers {
             width,
             height,
             pageIndex = null,
-            applyObjectStyle = ''
+            applyObjectStyle = '',
+            linkImage = true,
+            scale,
+            fitMode = 'PROPORTIONALLY'
         } = args;
+
+        // fitMode names -> FitOptions applied in order. NONE keeps the image at 100%.
+        const fitSteps = {
+            PROPORTIONALLY: ['PROPORTIONALLY', 'CENTER_CONTENT'],
+            FILL_FRAME: ['FILL_PROPORTIONALLY', 'CENTER_CONTENT'],
+            FIT_CONTENT: ['CONTENT_TO_FRAME'],
+            FIT_FRAME: ['FRAME_TO_CONTENT'],
+            NONE: [],
+        };
+        if (!fitSteps[fitMode]) {
+            return formatErrorResponse('Invalid fitMode. Use: ' + Object.keys(fitSteps).join(', '), "Place Image");
+        }
+        if (scale !== undefined && (typeof scale !== 'number' || scale < 1 || scale > 1000)) {
+            return formatErrorResponse('scale must be a percentage between 1 and 1000', "Place Image");
+        }
+        // With a scale, the image keeps that scale: only FIT_FRAME (frame to content) still applies.
+        const steps = scale !== undefined ? (fitMode === 'FIT_FRAME' ? ['FRAME_TO_CONTENT'] : []) : fitSteps[fitMode];
 
         const hasAllCoords = x !== undefined && y !== undefined && width !== undefined && height !== undefined;
         const positioning = hasAllCoords
@@ -313,6 +333,7 @@ export class GraphicsHandlers {
 
             try {
                 rect.place(${JSON.stringify(filePath)});
+                const graphic = rect.allGraphics[0];
 
                 let styleNote = '';
                 ${applyObjectStyle ? `
@@ -322,7 +343,24 @@ export class GraphicsHandlers {
                     else styleNote = '; ' + oFound.error;
                 } catch(e) { styleNote = '; object style not applied: ' + e.message; }` : ''}
 
-                return { success: true, message: 'Image placed at ' + ${JSON.stringify(filePath)} + styleNote };
+                // After the object style, so explicit scale and fitting win over the style's frame fitting options.
+                ${scale !== undefined ? `graphic.horizontalScale = ${scale}; graphic.verticalScale = ${scale};` : ''}
+                const { FitOptions } = require('indesign');
+                for (const step of ${JSON.stringify(steps)}) rect.fit(FitOptions[step]);
+
+                let linkNote = '';
+                ${linkImage === false ? `
+                try { graphic.itemLink.unlink(); linkNote = '; embedded'; }
+                catch (e) { linkNote = '; could not embed: ' + e.message; }` : ''}
+
+                return {
+                    success: true,
+                    message: 'Image placed at ' + ${JSON.stringify(filePath)} + styleNote + linkNote,
+                    frameId: rect.id,
+                    imageId: graphic.id,
+                    scale: [graphic.horizontalScale, graphic.verticalScale],
+                    effectivePpi: graphic.effectivePpi
+                };
             } catch(e) {
                 rect.remove();
                 return { success: false, error: 'Failed to place image: ' + e.message };
@@ -341,7 +379,7 @@ export class GraphicsHandlers {
         }
 
         return result?.success ?
-            formatResponse(result.message, "Place Image") :
+            formatResponse(`${result.message} (frame itemId ${result.frameId}, image itemId ${result.imageId}, scale ${result.scale?.map(n => Math.round(n * 10) / 10).join('/')}%, effective ppi ${result.effectivePpi?.map(Math.round).join('/')})`, "Place Image") :
             formatErrorResponse(result?.error || 'Failed to place image', "Place Image");
     }
 
