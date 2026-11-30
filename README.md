@@ -183,7 +183,7 @@ Current status: **27/27 passing** across all handler categories.
 `create_master_spread` `list_master_spreads` `delete_master_spread` `duplicate_master_spread` `apply_master_spread` `get_master_spread_info` `create_master_text_frame` `create_master_rectangle` `create_master_guides` `get_page_master_items` `override_master_items` `remove_master_overrides`
 
 ### Export & Output
-`export_pdf` `export_images` `package_document`
+`export_pdf` `export_epub` `export_images` `package_document`
 
 ### Books
 `create_book` `open_book` `list_books` `add_document_to_book` `synchronize_book` `repaginate_book` `export_book` `package_book` `preflight_book` `print_book` `get_book_info` `set_book_properties` `update_all_cross_references` `update_all_numbers` `update_chapter_and_paragraph_numbers`

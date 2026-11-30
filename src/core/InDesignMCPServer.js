@@ -178,6 +178,7 @@ export class InDesignMCPServer {
 
             // Export Functions
             case 'export_pdf': return await ExportHandlers.exportPDF(args);
+            case 'export_epub': return await ExportHandlers.exportEpub(args);
             case 'export_images': return await ExportHandlers.exportImages(args);
             case 'package_document': return await ExportHandlers.packageDocument(args);
 

@@ -171,6 +171,58 @@ export class ExportHandlers {
     }
 
     /**
+     * Export the document as EPUB, reflowable or fixed layout.
+     * InDesign 2027 cannot export EPUB in the background (unlike PDF), so this is a
+     * synchronous export; it was tested on 22.0 without the crash seen with PDF.
+     * Metadata and cover are set for this export only and restored afterwards.
+     */
+    static async exportEpub(args) {
+        const { filePath, layout = 'REFLOWABLE', title, creator, cover = 'FIRST_PAGE' } = args;
+        if (typeof filePath !== 'string' || !isAbsolute(filePath) || !/\.epub$/i.test(filePath)) {
+            return formatErrorResponse('filePath must be an absolute path ending in .epub', "Export EPUB");
+        }
+        if (!['REFLOWABLE', 'FIXED'].includes(layout)) return formatErrorResponse('layout must be REFLOWABLE or FIXED', "Export EPUB");
+        if (!['FIRST_PAGE', 'NONE'].includes(cover)) return formatErrorResponse('cover must be FIRST_PAGE or NONE', "Export EPUB");
+        for (const [k, v] of Object.entries({ title, creator })) {
+            if (v !== undefined && typeof v !== 'string') return formatErrorResponse(`${k} must be a string`, "Export EPUB");
+        }
+
+        const code = `
+            const ID = require('indesign');
+            if (app.documents.length === 0) return { success: false, error: 'No document open' };
+            const doc = app.activeDocument;
+            const fixed = ${layout === 'FIXED'};
+            const prefs = fixed ? doc.epubFixedLayoutExportPreferences : doc.epubExportPreferences;
+            const changes = {};
+            ${title !== undefined ? `changes.epubTitle = ${JSON.stringify(title)};` : ''}
+            ${creator !== undefined ? `changes.epubCreator = ${JSON.stringify(creator)};` : ''}
+            const coverEnum = (ID.EpubCover || {})[${JSON.stringify(cover)}];
+            if (coverEnum !== undefined) changes.epubCover = coverEnum;
+            const saved = {};
+            const wasModified = doc.modified;
+            try {
+                for (const k of Object.keys(changes)) { saved[k] = prefs[k]; prefs[k] = changes[k]; }
+                await doc.exportFile(fixed ? ID.ExportFormat.FIXED_LAYOUT_EPUB : ID.ExportFormat.EPUB, ${JSON.stringify(filePath)}, false);
+            } catch (e) {
+                return { success: false, error: 'EPUB export failed: ' + e.message };
+            } finally {
+                for (const k of Object.keys(saved)) { try { prefs[k] = saved[k]; } catch (e) {} }
+            }
+            return { success: true, layout: fixed ? 'FIXED' : 'REFLOWABLE', coverApplied: coverEnum !== undefined, documentWasModified: wasModified };
+        `;
+
+        const started = Date.now();
+        const result = await ScriptExecutor.executeViaUXP(code);
+        if (!result?.success) return formatErrorResponse(result?.error || 'Failed to export EPUB', "Export EPUB");
+        let st;
+        try { st = statSync(filePath); } catch (e) { st = null; }
+        if (!st || st.size === 0 || st.mtimeMs < started - 1000) {
+            return formatErrorResponse(`InDesign reported success but no new EPUB was written at ${filePath}`, "Export EPUB");
+        }
+        return formatResponse({ message: `EPUB (${result.layout.toLowerCase()}) exported to ${filePath}`, sizeKb: Math.round(st.size / 1024), coverApplied: result.coverApplied }, "Export EPUB");
+    }
+
+    /**
      * Export pages as images
      */
     static async exportImages(args) {

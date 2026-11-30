@@ -22,6 +22,21 @@ export const exportToolDefinitions = [
         },
     },
     {
+        name: 'export_epub',
+        description: 'Export the document as EPUB: reflowable (text adapts to the reader) or fixed layout (pages as designed). Title and author metadata and the cover apply to this export only.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                filePath: { type: 'string', description: 'Absolute path of the output file, ending in .epub' },
+                layout: { type: 'string', enum: ['REFLOWABLE', 'FIXED'], default: 'REFLOWABLE', description: 'Reflowable or fixed-layout EPUB' },
+                title: { type: 'string', description: 'Book title in the EPUB metadata' },
+                creator: { type: 'string', description: 'Author in the EPUB metadata' },
+                cover: { type: 'string', enum: ['FIRST_PAGE', 'NONE'], default: 'FIRST_PAGE', description: 'Use the first page as the cover, or no cover' },
+            },
+            required: ['filePath'],
+        },
+    },
+    {
         name: 'export_images',
         description: 'Export pages as images, one file per page (page_<position>.jpg/.png)',
         inputSchema: {

@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deflateSync, inflateSync } from 'node:zlib';
+import { deflateSync, inflateSync, inflateRawSync } from 'node:zlib';
 
 const serverEntry = fileURLToPath(new URL('../../src/index.js', import.meta.url));
 const CONFIRM = 'I understand this executes arbitrary InDesign code';
@@ -211,4 +211,28 @@ export async function removeTempDirs() {
         if (!removed) left.push(dir);
     }
     return left;
+}
+
+/**
+ * Read a zip file (e.g. an EPUB) into { name: Buffer } using its central directory.
+ * Handles stored and deflated entries, which is what InDesign writes.
+ */
+export function readZip(buffer) {
+    const eocd = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    if (eocd < 0) throw new Error('not a zip file');
+    const count = buffer.readUInt16LE(eocd + 10);
+    let p = buffer.readUInt32LE(eocd + 16);
+    const files = {};
+    for (let i = 0; i < count; i++) {
+        const method = buffer.readUInt16LE(p + 10);
+        const size = buffer.readUInt32LE(p + 20);
+        const nameLen = buffer.readUInt16LE(p + 28), extraLen = buffer.readUInt16LE(p + 30), commentLen = buffer.readUInt16LE(p + 32);
+        const local = buffer.readUInt32LE(p + 42);
+        const name = buffer.subarray(p + 46, p + 46 + nameLen).toString('utf8');
+        const dataStart = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+        const data = buffer.subarray(dataStart, dataStart + size);
+        files[name] = method === 8 ? inflateRawSync(data) : data;
+        p += 46 + nameLen + extraLen + commentLen;
+    }
+    return files;
 }
