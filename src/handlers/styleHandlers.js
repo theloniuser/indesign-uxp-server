@@ -114,15 +114,35 @@ export class StyleHandlers {
      * Apply a paragraph style to text
      */
     static async applyParagraphStyle(args) {
-        const { styleName, frameIndex = 0, pageIndex = 0, itemId } = args;
+        const { styleName, frameIndex = 0, pageIndex = 0, itemId, startParagraph = 0, endParagraph = -1, clearOverrides = false } = args;
+        if (!Number.isInteger(startParagraph) || startParagraph < 0 || !Number.isInteger(endParagraph) || endParagraph < -1) {
+            return formatErrorResponse('startParagraph must be an integer >= 0 and endParagraph an integer >= 0, or -1 for the last paragraph', "Apply Paragraph Style");
+        }
+        if (typeof clearOverrides !== 'boolean') {
+            return formatErrorResponse('clearOverrides must be true or false', "Apply Paragraph Style");
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             ${pageItemSnippet('textFrame', { itemId, pageIndex, index: frameIndex, collection: 'textFrames', types: ['TextFrame'], label: 'text frame' })}
             ${styleLookupSnippet('style', 'paragraph', styleName)}
-            textFrame.paragraphs.item(0).appliedParagraphStyle = style;
-            return { success: true, styleName: stylePath, ...${itemLocationExpr('textFrame')} };
+            const paras = textFrame.paragraphs;
+            const total = paras.length;
+            if (total === 0) {
+                // Empty frame: style the insertion point, so text typed or placed later gets it.
+                textFrame.insertionPoints.item(0).appliedParagraphStyle = style;
+                return { success: true, styleName: stylePath, paragraphs: 0, totalParagraphs: 0, ...${itemLocationExpr('textFrame')} };
+            }
+            const start = ${startParagraph};
+            const end = ${endParagraph} === -1 ? total - 1 : ${endParagraph};
+            if (start > end || end >= total) {
+                return { success: false, error: 'Paragraph range ' + start + '-' + end + ' is out of range: the frame has ' + total + ' paragraphs (0-based)' };
+            }
+            // applyParagraphStyle(style, false) keeps local formatting such as italic or bold
+            // words. Assigning appliedParagraphStyle would clear every override.
+            for (let i = start; i <= end; i++) paras.item(i).applyParagraphStyle(style, ${clearOverrides});
+            return { success: true, styleName: stylePath, paragraphs: end - start + 1, firstParagraph: start, lastParagraph: end, totalParagraphs: total, clearedOverrides: ${clearOverrides}, ...${itemLocationExpr('textFrame')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);

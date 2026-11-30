@@ -76,7 +76,7 @@ export class TextHandlers {
                 try {
                     const pFound = ${paragraphStyle ? styleLookupExpr('paragraph', paragraphStyle) : '{}'};
                     if (pFound.style) {
-                        frame.paragraphs.item(0).appliedParagraphStyle = pFound.style;
+                        frame.texts.item(0).appliedParagraphStyle = pFound.style;
                         styleMessage += 'Paragraph style ' + pFound.path + ' applied. ';
                     } else {
                         styleMessage += pFound.error + '. ';

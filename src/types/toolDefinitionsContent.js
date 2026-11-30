@@ -287,13 +287,16 @@ export const contentToolDefinitions = [
     },
     {
         name: 'apply_paragraph_style',
-        description: 'Apply a paragraph style to the first paragraph of a text frame, chosen by itemId or by pageIndex + frameIndex',
+        description: 'Apply a paragraph style to the paragraphs of a text frame (all of them by default), chosen by itemId or by pageIndex + frameIndex. Local formatting such as italic or bold words is kept unless clearOverrides is true.',
         inputSchema: {
             type: 'object',
             properties: {
                 styleName: { type: 'string', description: styleNameDescription('Paragraph style') },
                 ...targetSchemaProperties,
                 frameIndex: { type: 'integer', description: 'Index (0-based) of the text frame among the top-level text frames on the page at pageIndex, in stacking order (frontmost first). Prefer itemId: indexes change when items are added or moved', default: 0 },
+                startParagraph: { type: 'integer', description: 'First paragraph to style, 0-based within the frame', default: 0 },
+                endParagraph: { type: 'integer', description: 'Last paragraph to style, inclusive; -1 means the last paragraph of the frame', default: -1 },
+                clearOverrides: { type: 'boolean', description: 'Also remove local formatting (character and paragraph overrides) from the styled paragraphs', default: false },
             },
             required: ['styleName'],
         },
