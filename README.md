@@ -137,6 +137,12 @@ active document, and closes them without saving; other open documents are not to
 If your bridge uses a token, set `BRIDGE_TOKEN` for the command too. Without InDesign the
 run is skipped (exit 0); `--require-indesign` makes that a failure.
 
+GitHub Actions (`.github/workflows/ci.yml`) runs `npm run check:syntax` (every JavaScript
+file and manifest), `npm run test:static` and `npm run test:mcp` on each push and pull
+request, on Linux (Node 18, 20, 22) and Windows (Node 22). Without InDesign the last one
+only checks that the server and its bridge start and list their tools, so run
+`npm run test:mcp` locally with InDesign before submitting a change to a tool.
+
 Current status: **27/27 passing** across all handler categories.
 
 ---
