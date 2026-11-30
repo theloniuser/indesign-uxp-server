@@ -266,6 +266,7 @@ export class StyleHandlers {
         const m = max === 0 ? 0 : (max - g) / max;
         const y = max === 0 ? 0 : (max - b) / max;
 
+        if (!['PROCESS', 'SPOT'].includes(colorType)) return formatErrorResponse('colorType must be PROCESS or SPOT', "Create Color Swatch");
         const cyan = Math.round(c * 100);
         const magenta = Math.round(m * 100);
         const yellow = Math.round(y * 100);
@@ -274,12 +275,16 @@ export class StyleHandlers {
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
+            const { ColorModel } = require('indesign');
+            if (doc.colors.itemByName(${JSON.stringify(name)}).isValid) return { success: false, error: 'A swatch with this name already exists: ' + ${JSON.stringify(name)} };
             const color = doc.colors.add({ name: ${JSON.stringify(name)} });
+            color.model = ColorModel.${colorType === 'SPOT' ? 'SPOT' : 'PROCESS'};
             color.colorValue = [${cyan}, ${magenta}, ${yellow}, ${black}];
             const actualValues = color.colorValue;
             return {
                 success: true,
                 name: color.name,
+                type: String(color.model),
                 cmyk: actualValues,
                 sourceRgb: [${red}, ${green}, ${blue}]
             };

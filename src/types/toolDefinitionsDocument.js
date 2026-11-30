@@ -170,12 +170,12 @@ export const documentToolDefinitions = [
     // =================== DOCUMENT STORIES & TEXT ===================
     {
         name: 'get_document_stories',
-        description: 'Get all stories in the document',
+        description: 'List the stories (threaded text) of the document with ID, type, length, overset state, frames, first page and the start of the text',
         inputSchema: {
             type: 'object',
             properties: {
-                includeOverset: { type: 'boolean', description: 'Include overset text', default: true },
-                includeHidden: { type: 'boolean', description: 'Include hidden text', default: false },
+                includeOverset: { type: 'boolean', description: 'Also list stories whose text does not fit their frames', default: true },
+                includeHidden: { type: 'boolean', description: 'Also list stories whose frames are all on hidden layers', default: false },
             },
         },
     },
@@ -215,16 +215,20 @@ export const documentToolDefinitions = [
     },
     {
         name: 'create_document_hyperlink',
-        description: 'Create a hyperlink in the document',
+        description: 'Turn text into a hyperlink: to a URL, an email address, a page of the document, or other text in the document. Finds sourceText (first occurrence, or all), optionally only in one story, and can apply a character style to it.',
         inputSchema: {
             type: 'object',
             properties: {
-                sourceText: { type: 'string', description: 'Text to link' },
-                destination: { type: 'string', description: 'URL or destination' },
-                linkType: { type: 'string', enum: ['URL', 'PAGE', 'TEXT'], description: 'Type of hyperlink', default: 'URL' },
-                pageIndex: { type: 'number', description: 'Target page index (for page links)' },
+                sourceText: { type: 'string', description: 'Text to turn into a link' },
+                linkType: { type: 'string', enum: ['URL', 'EMAIL', 'PAGE', 'TEXT'], description: 'URL, EMAIL (address), PAGE (pageIndex) or TEXT (jump to the text given in destination)', default: 'URL' },
+                destination: { type: 'string', description: 'URL, email address, or for TEXT the text to jump to (not needed for PAGE)' },
+                pageIndex: { type: 'integer', description: 'Target page for PAGE links, 0-based' },
+                sourceItemId: { type: 'integer', description: 'Only look for sourceText in the story of this text frame' },
+                allOccurrences: { type: 'boolean', description: 'Link every occurrence, not only the first', default: false },
+                characterStyle: { type: 'string', description: 'Character style to apply to the linked text (name or "Group/Style")' },
+                name: { type: 'string', description: 'Hyperlink name (default: the source text); made unique if needed' },
             },
-            required: ['sourceText', 'destination'],
+            required: ['sourceText'],
         },
     },
 
@@ -236,13 +240,13 @@ export const documentToolDefinitions = [
     },
     {
         name: 'create_document_section',
-        description: 'Create a new section in the document',
+        description: 'Start a section on a page (or change the section that already starts there): restart page numbering, set the numbering style and a prefix',
         inputSchema: {
             type: 'object',
             properties: {
-                startPage: { type: 'number', description: 'Page to start section on' },
+                startPage: { type: 'integer', description: 'Page where the section starts, 0-based over the document' },
                 sectionPrefix: { type: 'string', description: 'Section prefix' },
-                startNumber: { type: 'number', description: 'Starting page number', default: 1 },
+                startNumber: { type: 'integer', description: 'Restart page numbering at this number; omit to continue from the previous section' },
                 numberingStyle: { type: 'string', enum: ['ARABIC', 'ROMAN_UPPER', 'ROMAN_LOWER', 'LETTER_UPPER', 'LETTER_LOWER'], description: 'Numbering style', default: 'ARABIC' },
             },
             required: ['startPage'],
@@ -263,13 +267,12 @@ export const documentToolDefinitions = [
     },
     {
         name: 'export_document_xml',
-        description: 'Export document as XML',
+        description: 'Export the document structure (tagged content) as XML',
         inputSchema: {
             type: 'object',
             properties: {
-                filePath: { type: 'string', description: 'Path to save XML file' },
-                includeImages: { type: 'boolean', description: 'Include images in export', default: true },
-                includeStyles: { type: 'boolean', description: 'Include style information', default: true },
+                filePath: { type: 'string', description: 'Absolute path of the XML file' },
+                includeImages: { type: 'boolean', description: 'Copy the original images into an Images folder next to the XML file', default: false },
             },
             required: ['filePath'],
         },
@@ -278,12 +281,11 @@ export const documentToolDefinitions = [
     // =================== DOCUMENT CLOUD & COLLABORATION ===================
     {
         name: 'save_document_to_cloud',
-        description: 'Save document to Adobe Creative Cloud',
+        description: 'Save the document to Adobe Creative Cloud (as a copy, unless it already is a cloud document)',
         inputSchema: {
             type: 'object',
             properties: {
                 cloudName: { type: 'string', description: 'Name for the cloud document' },
-                includeAssets: { type: 'boolean', description: 'Include linked assets', default: true },
             },
             required: ['cloudName'],
         },
@@ -350,27 +352,29 @@ export const documentToolDefinitions = [
     // =================== DOCUMENT VALIDATION & CLEANUP ===================
     {
         name: 'validate_document',
-        description: 'Validate document structure and content',
+        description: 'Check the document for missing or out-of-date links, missing or substituted fonts, low-resolution images and overset text, with where each problem is',
         inputSchema: {
             type: 'object',
             properties: {
-                checkLinks: { type: 'boolean', description: 'Check for broken links', default: true },
-                checkFonts: { type: 'boolean', description: 'Check for missing fonts', default: true },
-                checkImages: { type: 'boolean', description: 'Check for missing images', default: true },
-                checkStyles: { type: 'boolean', description: 'Check for unused styles', default: false },
+                checkLinks: { type: 'boolean', description: 'Report links that are missing, out of date or inaccessible', default: true },
+                checkFonts: { type: 'boolean', description: 'Report fonts that are not installed (missing, substituted, faux)', default: true },
+                checkImages: { type: 'boolean', description: 'Report images below minImagePpi effective resolution', default: true },
+                checkOverset: { type: 'boolean', description: 'Report text that does not fit its frames', default: true },
+                minImagePpi: { type: 'number', description: 'Lowest acceptable effective resolution for images', default: 150 },
             },
         },
     },
     {
         name: 'cleanup_document',
-        description: 'Clean up document (remove unused elements)',
+        description: 'Remove unused colours (swatches), unused paragraph/character styles, empty layers and hidden items. By default only reports what would be removed (dryRun); set dryRun false to remove it. Styles referenced by other styles, object styles or TOC styles count as used; items on hidden layers are kept.',
         inputSchema: {
             type: 'object',
             properties: {
-                removeUnusedStyles: { type: 'boolean', description: 'Remove unused styles', default: false },
-                removeUnusedColors: { type: 'boolean', description: 'Remove unused colors', default: false },
-                removeUnusedLayers: { type: 'boolean', description: 'Remove unused layers', default: false },
-                removeHiddenElements: { type: 'boolean', description: 'Remove hidden elements', default: false },
+                removeUnusedStyles: { type: 'boolean', description: 'Paragraph and character styles used by no text and referenced by nothing', default: false },
+                removeUnusedColors: { type: 'boolean', description: 'Swatches InDesign reports as unused (standard swatches stay)', default: false },
+                removeUnusedLayers: { type: 'boolean', description: 'Layers with no items on any page, master or pasteboard (the last layer stays)', default: false },
+                removeHiddenElements: { type: 'boolean', description: 'Items hidden with Object > Hide (not items on hidden layers)', default: false },
+                dryRun: { type: 'boolean', description: 'Only report what would be removed', default: true },
             },
         },
     },

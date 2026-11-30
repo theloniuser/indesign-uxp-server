@@ -41,14 +41,6 @@ const ACCEPTED_ALIASES = {
 // plan). The check fails on any other ignored parameter, and also when one listed
 // here starts being used, so the list cannot go stale.
 const KNOWN_IGNORED = {
-    get_document_stories: ['includeOverset'],
-    create_document_hyperlink: ['sourceText', 'linkType', 'pageIndex'],
-    create_document_section: ['startNumber'],
-    export_document_xml: ['includeImages', 'includeStyles'],
-    save_document_to_cloud: ['includeAssets'],
-    validate_document: ['checkImages', 'checkStyles'],
-    cleanup_document: ['removeUnusedLayers', 'removeHiddenElements'],
-    create_color_swatch: ['colorType'],
 };
 for (const { tool, handler, declared, read } of toolParameterUsage(allToolDefinitions)) {
     if (read === null) {

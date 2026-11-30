@@ -2,11 +2,13 @@
  * Comprehensive Document management handlers
  * Merged from documentHandlers.js and documentAdvancedHandlers.js
  */
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, statSync } from 'fs';
+import { isAbsolute } from 'node:path';
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { sessionManager } from '../core/sessionManager.js';
-import { stylePathFnExpr } from '../utils/styleUtils.js';
+import { stylePathFnExpr, styleLookupExpr } from '../utils/styleUtils.js';
+import { pageSnippet } from '../utils/targetUtils.js';
 import { uiColorExpr } from '../utils/colorUtils.js';
 import { measurement } from '../utils/geometryUtils.js';
 import { searchScript, validateSearchArgs } from '../utils/searchUtils.js';
@@ -705,21 +707,32 @@ export class DocumentHandlers {
      */
     static async getDocumentStories(args) {
         const { includeOverset = true, includeHidden = false } = args;
+        for (const [k, v] of Object.entries({ includeOverset, includeHidden })) {
+            if (typeof v !== 'boolean') return formatErrorResponse(`${k} must be true or false`, "Get Document Stories");
+        }
 
+        // includeOverset: also list stories whose text does not fit their frames.
+        // includeHidden: also list stories whose frames are all on hidden layers.
         const code = `
-            if (app.documents.length === 0) {
-                return { success: false, error: 'No document open' };
-            }
+            if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             const stories = [];
             for (let i = 0; i < doc.stories.length; i++) {
                 const story = doc.stories.item(i);
-                if (${includeHidden} || !story.hidden) {
+                const frames = story.textContainers;
+                const overset = !!story.overflows;
+                const hidden = frames.length > 0 && frames.every(f => { try { return !f.itemLayer.visible; } catch (e) { return false; } });
+                if ((!overset || ${includeOverset}) && (!hidden || ${includeHidden})) {
+                    let page = null; try { page = frames.length && frames[0].parentPage ? frames[0].parentPage.name : null; } catch (e) {}
                     stories.push({
-                        name: story.name,
-                        contents: (story.contents || '').substring(0, 50),
-                        overset: story.overset,
-                        hidden: story.hidden
+                        storyId: story.id,
+                        type: String(story.storyType),
+                        characters: story.length,
+                        overset,
+                        onHiddenLayer: hidden,
+                        frames: frames.map(f => f.id),
+                        firstPage: page,
+                        preview: String(story.contents || '').substring(0, 60)
                     });
                 }
             }
@@ -795,19 +808,64 @@ export class DocumentHandlers {
      * Create a hyperlink in the document
      */
     static async createDocumentHyperlink(args) {
-        const { sourceText, destination, linkType = 'URL', pageIndex } = args;
+        const { sourceText, destination, linkType = 'URL', pageIndex, sourceItemId, allOccurrences = false, characterStyle, name } = args;
+        if (typeof sourceText !== 'string' || !sourceText) return formatErrorResponse('sourceText is required: the text to turn into a link', "Create Document Hyperlink");
+        if (!['URL', 'EMAIL', 'PAGE', 'TEXT'].includes(linkType)) return formatErrorResponse('linkType must be URL, EMAIL, PAGE or TEXT', "Create Document Hyperlink");
+        if (linkType === 'PAGE' && !Number.isInteger(pageIndex)) return formatErrorResponse('A PAGE link needs pageIndex: the target page, 0-based', "Create Document Hyperlink");
+        if (linkType !== 'PAGE' && (typeof destination !== 'string' || !destination)) return formatErrorResponse('destination is required for ' + linkType + ' links', "Create Document Hyperlink");
+        if (typeof allOccurrences !== 'boolean') return formatErrorResponse('allOccurrences must be true or false', "Create Document Hyperlink");
+        if (sourceItemId !== undefined && !Number.isInteger(sourceItemId)) return formatErrorResponse('sourceItemId must be an item ID', "Create Document Hyperlink");
+        const url = linkType === 'EMAIL' && destination && !/^mailto:/i.test(destination) ? 'mailto:' + destination : destination;
 
         const code = `
-            if (app.documents.length === 0) {
-                return { success: false, error: 'No document open' };
-            }
+            const { NothingEnum } = require('indesign');
+            if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            const dest = doc.hyperlinkURLDestinations.add({ destinationURL: ${JSON.stringify(destination)} });
-            const hyperlink = doc.hyperlinks.add({
-                name: 'Link to ' + ${JSON.stringify(destination)},
-                destination: dest
-            });
-            return { success: true, message: 'Hyperlink created successfully: ' + hyperlink.name, name: hyperlink.name };
+            ${characterStyle ? `const _cs = ${styleLookupExpr('character', characterStyle)}; if (_cs.error) return { success: false, error: _cs.error };` : ''}
+            let scope = doc;
+            ${sourceItemId !== undefined ? `
+            const _f = doc.pageItems.itemByID(${sourceItemId});
+            if (!_f.isValid || _f.getElements()[0].constructorName !== 'TextFrame') return { success: false, error: 'sourceItemId ' + ${sourceItemId} + ' is not a text frame' };
+            scope = _f.getElements()[0].parentStory;` : ''}
+            const find = (text, where) => {
+                app.findTextPreferences = NothingEnum.NOTHING;
+                app.findTextPreferences.findWhat = text;
+                try { return Array.from(where.findText()); } finally { app.findTextPreferences = NothingEnum.NOTHING; }
+            };
+            const found = find(${JSON.stringify(sourceText)}, scope);
+            if (!found.length) return { success: false, error: 'Text not found: ' + ${JSON.stringify(sourceText)} };
+            const sources = ${allOccurrences} ? found : [found[0]];
+
+            // The destination, shared by every link created now.
+            let dest;
+            const type = ${JSON.stringify(linkType)};
+            if (type === 'URL' || type === 'EMAIL') {
+                dest = doc.hyperlinkURLDestinations.add({ destinationURL: ${JSON.stringify(url ?? '')} });
+            } else if (type === 'PAGE') {
+                ${linkType === 'PAGE' ? pageSnippet(pageIndex) : ''}
+                dest = doc.hyperlinkPageDestinations.add(page);
+            } else {
+                const targets = find(${JSON.stringify(destination ?? '')}, doc).filter(t => !sources.some(s => s.parentStory.id === t.parentStory.id && s.index === t.index));
+                if (!targets.length) return { success: false, error: 'Destination text not found: ' + ${JSON.stringify(destination ?? '')} };
+                dest = doc.hyperlinkTextDestinations.add(targets[0]);
+            }
+
+            // Hyperlink names must be unique in the document.
+            const base = ${JSON.stringify(name || sourceText)};
+            const unique = (n) => { let c = n, k = 2; while (doc.hyperlinks.itemByName(c).isValid) c = n + ' ' + k++; return c; };
+            const links = [], skipped = [];
+            for (const t of sources) {
+                // Text that already is a hyperlink source cannot get a second link.
+                let src;
+                try { src = doc.hyperlinkTextSources.add(t); }
+                catch (e) { skipped.push({ text: String(t.contents), reason: e.message }); continue; }
+                const h = doc.hyperlinks.add(src, dest, { name: unique(base) });
+                ${characterStyle ? 't.appliedCharacterStyle = _cs.style;' : ''}
+                let page = null; try { const fr = t.parentTextFrames; page = fr.length && fr[0].parentPage ? fr[0].parentPage.name : null; } catch (e) {}
+                links.push({ name: h.name, text: String(t.contents), page });
+            }
+            if (!links.length) return { success: false, error: 'No link created: ' + skipped.map(s => s.reason).join('; ') };
+            return { success: true, skipped, linkType: type, destination: type === 'PAGE' ? 'page ' + dest.destinationPage.name : (type === 'TEXT' ? 'text anchor' : dest.destinationURL), links };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -845,18 +903,27 @@ export class DocumentHandlers {
      * Create a new section in the document
      */
     static async createDocumentSection(args) {
-        const { startPage, sectionPrefix, startNumber = 1, numberingStyle = 'ARABIC' } = args;
+        const { startPage, sectionPrefix, startNumber, numberingStyle = 'ARABIC' } = args;
+        // Schema names -> InDesign PageNumberStyle (the schema names were passed through as
+        // plain strings, which InDesign rejects).
+        const styles = { ARABIC: 'ARABIC', ROMAN_UPPER: 'UPPER_ROMAN', ROMAN_LOWER: 'LOWER_ROMAN', LETTER_UPPER: 'UPPER_LETTERS', LETTER_LOWER: 'LOWER_LETTERS' };
+        if (!styles[numberingStyle]) return formatErrorResponse('numberingStyle must be one of: ' + Object.keys(styles).join(', '), "Create Document Section");
+        if (startNumber !== undefined && (!Number.isInteger(startNumber) || startNumber < 1)) return formatErrorResponse('startNumber must be an integer >= 1', "Create Document Section");
+        if (sectionPrefix !== undefined && typeof sectionPrefix !== 'string') return formatErrorResponse('sectionPrefix must be a string', "Create Document Section");
 
         const code = `
-            if (app.documents.length === 0) {
-                return { success: false, error: 'No document open' };
-            }
+            const { PageNumberStyle } = require('indesign');
+            if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            const page = doc.pages.item(${startPage});
-            const section = doc.sections.add(page);
-            if (${JSON.stringify(sectionPrefix || '')}) section.sectionPrefix = ${JSON.stringify(sectionPrefix || '')};
-            section.pageNumberingStyle = ${JSON.stringify(numberingStyle)};
-            return { success: true, message: 'Section created successfully on page ' + page.name };
+            ${pageSnippet(startPage)}
+            // A page can start only one section: change the existing one instead of failing.
+            let section = page.appliedSection;
+            const existing = section.pageStart.id === page.id;
+            if (!existing) section = doc.sections.add(page);
+            ${startNumber !== undefined ? `section.continueNumbering = false; section.pageNumberStart = ${startNumber};` : ''}
+            section.pageNumberStyle = PageNumberStyle.${styles[numberingStyle]};
+            ${sectionPrefix !== undefined ? `section.sectionPrefix = ${JSON.stringify(sectionPrefix)};` : ''}
+            return { success: true, action: existing ? 'updated' : 'created', firstPageName: page.name, sectionPrefix: section.sectionPrefix, continueNumbering: section.continueNumbering };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -897,22 +964,35 @@ export class DocumentHandlers {
      * Export document as XML
      */
     static async exportDocumentXml(args) {
-        const { filePath, includeImages = true, includeStyles = true } = args;
+        const { filePath, includeImages = false } = args;
+        if (typeof filePath !== 'string' || !isAbsolute(filePath)) return formatErrorResponse('filePath must be an absolute path', "Export Document XML");
+        if (typeof includeImages !== 'boolean') return formatErrorResponse('includeImages must be true or false', "Export Document XML");
 
+        // ExportFormat.xmlType does not exist in UXP (the export always failed); it is XML.
+        // includeImages copies the original images into an Images folder next to the file.
         const code = `
-            if (app.documents.length === 0) {
-                return { success: false, error: 'No document open' };
-            }
             const { ExportFormat } = require('indesign');
+            if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            await doc.exportFile(ExportFormat.xmlType, ${JSON.stringify(filePath)}, false);
-            return { success: true, message: 'Document exported as XML successfully', filePath: ${JSON.stringify(filePath)} };
+            const prefs = doc.xmlExportPreferences;
+            const saved = prefs.copyOriginalImages;
+            try {
+                prefs.copyOriginalImages = ${includeImages};
+                await doc.exportFile(ExportFormat.XML, ${JSON.stringify(filePath)}, false);
+            } catch (e) {
+                return { success: false, error: 'XML export failed: ' + e.message };
+            } finally {
+                try { prefs.copyOriginalImages = saved; } catch (e) {}
+            }
+            return { success: true, elements: doc.xmlElements.item(0).xmlElements.length };
         `;
 
+        const started = Date.now();
         const result = await ScriptExecutor.executeViaUXP(code);
-        return result?.success
-            ? formatResponse(result, "Export Document XML")
-            : formatErrorResponse(result?.error || 'Failed to export document XML', "Export Document XML");
+        if (!result?.success) return formatErrorResponse(result?.error || 'Failed to export document XML', "Export Document XML");
+        let st; try { st = statSync(filePath); } catch (e) { st = null; }
+        if (!st || st.mtimeMs < started - 1000) return formatErrorResponse(`InDesign reported success but no new XML file was written at ${filePath}`, "Export Document XML");
+        return formatResponse({ message: 'Document structure exported as XML to ' + filePath, topLevelElements: result.elements, imagesCopied: includeImages }, "Export Document XML");
     }
 
     // =================== DOCUMENT CLOUD & COLLABORATION ===================
@@ -921,7 +1001,8 @@ export class DocumentHandlers {
      * Save document to Adobe Creative Cloud
      */
     static async saveDocumentToCloud(args) {
-        const { cloudName, includeAssets = true } = args;
+        const { cloudName } = args;
+        if (typeof cloudName !== 'string' || !cloudName) return formatErrorResponse('cloudName is required', "Save Document to Cloud");
 
         const code = `
             if (app.documents.length === 0) {
@@ -1166,34 +1247,55 @@ export class DocumentHandlers {
      * Validate document structure and content
      */
     static async validateDocument(args) {
-        const { checkLinks = true, checkFonts = true, checkImages = true, checkStyles = false } = args;
+        const { checkLinks = true, checkFonts = true, checkImages = true, checkOverset = true, minImagePpi = 150 } = args;
+        for (const [k, v] of Object.entries({ checkLinks, checkFonts, checkImages, checkOverset })) {
+            if (typeof v !== 'boolean') return formatErrorResponse(`${k} must be true or false`, "Validate Document");
+        }
+        if (!Number.isFinite(minImagePpi) || minImagePpi <= 0) return formatErrorResponse('minImagePpi must be a positive number', "Validate Document");
 
+        // The old checks used isValid, which is true for a missing link or font too, so
+        // they never found anything. These use the link and font status.
         const code = `
-            if (app.documents.length === 0) {
-                return { success: false, error: 'No document open' };
-            }
+            if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             const issues = [];
-            let isValid = true;
+            const where = (item) => { try { const p = item.parentPage; return p && p.isValid ? 'page ' + p.name : 'pasteboard'; } catch (e) { return null; } };
             if (${checkLinks}) {
                 for (let i = 0; i < doc.links.length; i++) {
                     const link = doc.links.item(i);
-                    if (!link.isValid) {
-                        issues.push('Broken link: ' + link.name);
-                        isValid = false;
+                    const status = String(link.status);
+                    if (status !== 'NORMAL' && status !== 'LINK_EMBEDDED') {
+                        let page = null; try { page = where(link.parent.parent); } catch (e) {}
+                        issues.push({ type: 'link', problem: status, name: link.name, filePath: link.filePath, where: page });
                     }
                 }
             }
             if (${checkFonts}) {
                 for (let i = 0; i < doc.fonts.length; i++) {
                     const font = doc.fonts.item(i);
-                    if (!font.isValid) {
-                        issues.push('Missing font: ' + font.name);
-                        isValid = false;
+                    const status = String(font.status);
+                    if (status !== 'INSTALLED') issues.push({ type: 'font', problem: status, name: font.name });
+                }
+            }
+            if (${checkImages}) {
+                for (const g of doc.allGraphics) {
+                    let ppi = null; try { ppi = g.effectivePpi; } catch (e) {}
+                    if (Array.isArray(ppi) && ppi.length && Math.min(...ppi) < ${minImagePpi}) {
+                        let name = null; try { name = g.itemLink ? g.itemLink.name : null; } catch (e) {}
+                        issues.push({ type: 'image', problem: 'LOW_RESOLUTION', name, effectivePpi: ppi.map(Math.round), frameId: g.parent.id, where: where(g.parent) });
                     }
                 }
             }
-            return { success: true, isValid, issues };
+            if (${checkOverset}) {
+                for (let i = 0; i < doc.stories.length; i++) {
+                    const s = doc.stories.item(i);
+                    if (s.overflows) {
+                        const frames = s.textContainers; const last = frames[frames.length - 1];
+                        issues.push({ type: 'text', problem: 'OVERSET', storyId: s.id, frameId: last ? last.id : null, where: last ? where(last) : null, preview: String(s.contents).slice(0, 40) });
+                    }
+                }
+            }
+            return { success: true, isValid: issues.length === 0, issueCount: issues.length, issues };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -1206,26 +1308,88 @@ export class DocumentHandlers {
      * Clean up document (remove unused elements)
      */
     static async cleanupDocument(args) {
-        const { removeUnusedStyles = false, removeUnusedColors = false, removeUnusedLayers = false, removeHiddenElements = false } = args;
+        const { removeUnusedStyles = false, removeUnusedColors = false, removeUnusedLayers = false, removeHiddenElements = false, dryRun = true } = args;
+        for (const [k, v] of Object.entries({ removeUnusedStyles, removeUnusedColors, removeUnusedLayers, removeHiddenElements, dryRun })) {
+            if (typeof v !== 'boolean') return formatErrorResponse(`${k} must be true or false`, "Cleanup Document");
+        }
+        if (!removeUnusedStyles && !removeUnusedColors && !removeUnusedLayers && !removeHiddenElements) {
+            return formatErrorResponse('Nothing to do: set removeUnusedStyles, removeUnusedColors, removeUnusedLayers and/or removeHiddenElements', "Cleanup Document");
+        }
 
+        // This used to only count unused swatches (also for "styles") and remove nothing.
+        // dryRun (default) lists what would go; dryRun: false removes it.
         const code = `
-            if (app.documents.length === 0) {
-                return { success: false, error: 'No document open' };
-            }
+            const { NothingEnum } = require('indesign');
+            if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            const actions = [];
-            let removedItems = 0;
-            if (${removeUnusedStyles}) {
-                const unusedStyles = doc.unusedSwatches;
-                removedItems += unusedStyles.length;
-                actions.push('Found ' + unusedStyles.length + ' unused styles');
-            }
+            const dryRun = ${dryRun};
+            const report = {};
+            const builtIn = (n) => !n || /^\\[.*\\]$/.test(n);
+
             if (${removeUnusedColors}) {
-                const unusedColors = doc.unusedSwatches;
-                removedItems += unusedColors.length;
-                actions.push('Found ' + unusedColors.length + ' unused colors');
+                // InDesign's own list; the standard swatches stay.
+                const keep = ['None', 'Paper', 'Black', 'Registration'];
+                const list = doc.unusedSwatches.filter(s => s.name && !keep.includes(s.name));
+                report.colors = list.map(s => s.name);
+                if (!dryRun) for (const s of list) { try { s.remove(); } catch (e) {} }
             }
-            return { success: true, actions, removedItems };
+
+            if (${removeUnusedStyles}) {
+                // A style is unused when no text uses it and nothing refers to it: other
+                // styles (based on / next style), object styles, TOC style entries.
+                const used = new Set();
+                // Reading basedOn on a root style ([No Paragraph Style]) throws, hence the getter.
+                const refer = (get) => { try { const s = get(); if (s && s.isValid) used.add(s.id); } catch (e) {} };
+                // A style's next style is itself by default: that does not make it used.
+                for (const s of doc.allParagraphStyles) { refer(() => s.basedOn); refer(() => (s.nextStyle && s.nextStyle.id !== s.id ? s.nextStyle : null)); }
+                for (const s of doc.allCharacterStyles) refer(() => s.basedOn);
+                for (const o of doc.allObjectStyles) refer(() => o.appliedParagraphStyle);
+                for (let i = 0; i < doc.tocStyles.length; i++) {
+                    const ts = doc.tocStyles.item(i);
+                    refer(() => ts.titleStyle);
+                    for (let j = 0; j < ts.tocStyleEntries.length; j++) { const e = ts.tocStyleEntries.item(j); refer(() => doc.allParagraphStyles.find(p => p.name === e.name)); refer(() => e.formatStyle); }
+                }
+                const inText = (kind, style) => {
+                    app.findTextPreferences = NothingEnum.NOTHING;
+                    try { app.findTextPreferences[kind] = style; return doc.findText().length > 0; }
+                    finally { app.findTextPreferences = NothingEnum.NOTHING; }
+                };
+                const unusedP = doc.allParagraphStyles.filter(s => !builtIn(s.name) && !used.has(s.id) && !inText('appliedParagraphStyle', s));
+                const unusedC = doc.allCharacterStyles.filter(s => !builtIn(s.name) && !used.has(s.id) && !inText('appliedCharacterStyle', s));
+                report.paragraphStyles = unusedP.map(s => s.name);
+                report.characterStyles = unusedC.map(s => s.name);
+                if (!dryRun) {
+                    for (const s of unusedP) { try { s.remove(doc.paragraphStyles.item(1)); } catch (e) {} }
+                    for (const s of unusedC) { try { s.remove(doc.characterStyles.item(0)); } catch (e) {} }
+                }
+            }
+
+            if (${removeUnusedLayers}) {
+                // Items on spreads and master spreads count, so master-only layers stay.
+                const usedLayers = new Set();
+                const scan = (items) => { for (const it of items) { try { usedLayers.add(it.itemLayer.id); } catch (e) {} } };
+                for (let i = 0; i < doc.spreads.length; i++) scan(doc.spreads.item(i).allPageItems);
+                for (let i = 0; i < doc.masterSpreads.length; i++) scan(doc.masterSpreads.item(i).allPageItems);
+                const empty = [];
+                for (let i = 0; i < doc.layers.length; i++) { const l = doc.layers.item(i); if (!usedLayers.has(l.id)) empty.push(doc.layers.itemByID(l.id)); }
+                if (empty.length === doc.layers.length) empty.pop(); // a document needs one layer
+                report.layers = empty.map(l => l.name);
+                if (!dryRun) for (const l of empty) { try { l.remove(); } catch (e) {} }
+            }
+
+            if (${removeHiddenElements}) {
+                // Items hidden with Object > Hide (visible = false). Items on hidden layers
+                // are kept: hiding a layer is a deliberate choice (notes, guides, RAG text).
+                const hidden = [];
+                for (let i = 0; i < doc.spreads.length; i++) {
+                    for (const it of doc.spreads.item(i).pageItems.everyItem().getElements()) {
+                        try { if (it.visible === false) hidden.push(it); } catch (e) {}
+                    }
+                }
+                report.hiddenItems = hidden.map(it => ({ itemId: it.id, type: it.constructorName, page: (() => { try { return it.parentPage ? it.parentPage.name : null; } catch (e) { return null; } })() }));
+                if (!dryRun) for (const it of hidden) { try { it.remove(); } catch (e) {} }
+            }
+            return { success: true, dryRun, removed: dryRun ? null : report, wouldRemove: dryRun ? report : null };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
