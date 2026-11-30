@@ -13,6 +13,7 @@ import {
     GroupHandlers,
     LayerHandlers,
     SpreadHandlers,
+    TocHandlers,
     HelpHandlers,
     MasterSpreadHandlers,
     PageHandlers,
@@ -96,6 +97,8 @@ export class InDesignMCPServer {
             case 'list_spreads': return await SpreadHandlers.listSpreads();
             case 'get_spread_info': return await SpreadHandlers.getSpreadInfo(args);
             case 'duplicate_spread': return await SpreadHandlers.duplicateSpread(args);
+            case 'list_toc_styles': return await TocHandlers.listTocStyles();
+            case 'update_toc': return await TocHandlers.updateToc(args);
 
             // Document Hyperlinks & Interactivity
             case 'get_document_hyperlinks': return await DocumentHandlers.getDocumentHyperlinks(args);

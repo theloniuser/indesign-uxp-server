@@ -167,6 +167,9 @@ Current status: **27/27 passing** across all handler categories.
 ### Layers
 `get_document_layers` `create_layer` `set_layer_properties` `organize_document_layers`
 
+### Table of contents
+`list_toc_styles` `update_toc`
+
 ### Spreads
 `list_spreads` `get_spread_info` `duplicate_spread`
 
