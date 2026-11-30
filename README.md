@@ -124,7 +124,18 @@ node tests/test-all-handlers.js
 # Static check, no InDesign needed: advertised tools match the server's dispatch,
 # and every schema parameter is read by its handler (and vice versa)
 npm run test:static
+
+# End-to-end tests through the MCP server (needs InDesign with the plugin connected)
+npm run test:mcp              # all files in tests/mcp
+npm run test:mcp -- strokes   # only files whose name contains "strokes"
 ```
+
+`test:mcp` starts the server over stdio with the MCP client, so each check goes through
+the tool definitions, the handlers, the bridge and the plugin. It works only on new,
+unsaved documents that it creates, checks before every call that one of them is the
+active document, and closes them without saving; other open documents are not touched.
+If your bridge uses a token, set `BRIDGE_TOKEN` for the command too. Without InDesign the
+run is skipped (exit 0); `--require-indesign` makes that a failure.
 
 Current status: **27/27 passing** across all handler categories.
 
