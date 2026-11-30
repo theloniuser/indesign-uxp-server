@@ -9,6 +9,7 @@ import { sessionManager } from '../core/sessionManager.js';
 import { stylePathFnExpr } from '../utils/styleUtils.js';
 import { uiColorExpr } from '../utils/colorUtils.js';
 import { measurement } from '../utils/geometryUtils.js';
+import { searchScript, validateSearchArgs } from '../utils/searchUtils.js';
 
 export class DocumentHandlers {
     /**
@@ -735,41 +736,20 @@ export class DocumentHandlers {
      * Find text across the entire document
      */
     static async findTextInDocument(args) {
-        const { searchText, replaceText, caseSensitive = false, wholeWord = false, useRegex = false } = args;
+        const {
+            searchText, replaceText, useRegex = false, caseSensitive = false, wholeWord = false,
+            paragraphStyle, characterStyle, pageIndex, itemId, includeMasterPages = true, maxResults = 50,
+        } = args;
+        const bad = validateSearchArgs({ find: searchText, useRegex, caseSensitive, wholeWord, includeMasterPages, maxResults, pageIndex, itemId });
+        if (bad) return formatErrorResponse(bad, "Find Text in Document");
 
-        const code = `
-            if (app.documents.length === 0) {
-                return { success: false, error: 'No document open' };
-            }
-            const doc = app.activeDocument;
-            const { NothingEnum } = require('indesign');
-            app.findTextPreferences = NothingEnum.nothing;
-            app.changeTextPreferences = NothingEnum.nothing;
-            app.findTextPreferences.findWhat = ${JSON.stringify(searchText)};
-            app.findTextPreferences.caseSensitive = ${caseSensitive};
-            app.findTextPreferences.wholeWord = ${wholeWord};
-            try { app.findChangeTextOptions.includeMasterPages = true; } catch(e) {}
-            try { app.findChangeTextOptions.includeLockedLayersForFind = true; } catch(e) {}
-            try { app.findChangeTextOptions.includeLockedStoriesForFind = true; } catch(e) {}
-            try { app.findChangeTextOptions.includeHiddenLayers = true; } catch(e) {}
-            const replaceTextVal = ${JSON.stringify(replaceText || '')};
-            let _result;
-            if (replaceTextVal) {
-                app.changeTextPreferences.changeTo = replaceTextVal;
-                const found = doc.changeText();
-                _result = { success: true, action: 'replace', count: found.length, searchText: ${JSON.stringify(searchText)} };
-            } else {
-                const found = doc.findText();
-                _result = { success: true, action: 'find', count: found.length, searchText: ${JSON.stringify(searchText)} };
-            }
-            app.findTextPreferences = NothingEnum.nothing;
-            app.changeTextPreferences = NothingEnum.nothing;
-            try { app.findChangeTextOptions.includeMasterPages = false; } catch(e) {}
-            try { app.findChangeTextOptions.includeLockedLayersForFind = false; } catch(e) {}
-            try { app.findChangeTextOptions.includeLockedStoriesForFind = false; } catch(e) {}
-            try { app.findChangeTextOptions.includeHiddenLayers = false; } catch(e) {}
-            return _result;
-        `;
+        // A non-empty replaceText replaces, as before; find_replace_text can also delete
+        // matches or apply styles to them.
+        const change = typeof replaceText === 'string' && replaceText !== '' ? { replaceText } : undefined;
+        const code = searchScript({
+            find: searchText, useRegex, caseSensitive, wholeWord, paragraphStyle, characterStyle,
+            pageIndex, itemId, includeMasterPages, maxResults, change,
+        });
 
         const result = await ScriptExecutor.executeViaUXP(code);
         return result?.success
