@@ -5,6 +5,7 @@ import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { colorResolverSnippet, uiColorExpr } from '../utils/colorUtils.js';
 import { mmToPt, withPointsUnitsSnippet, measurement } from '../utils/geometryUtils.js';
+import { strokeWeightValue, resolveStrokeSnippet, applyStrokeSnippet, NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 
 export class MasterSpreadHandlers {
     /**
@@ -230,6 +231,7 @@ export class MasterSpreadHandlers {
             const page = masterSpread.pages.item(0);
             const textFrame = page.textFrames.add();
             ${withPointsUnitsSnippet(`textFrame.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+            textFrame.strokeColor = ${NONE_SWATCH_EXPR}; // no inherited document stroke (issue #6)
             const notes = [];
             ${isPrimaryTextFrame ? `try { masterSpread.primaryTextFrame = textFrame; } catch(e) { notes.push('not set as primary text frame: ' + e.message); }` : ''}
             ${content ? `textFrame.contents = ${JSON.stringify(content)};` : ""}
@@ -266,15 +268,13 @@ export class MasterSpreadHandlers {
             width,
             height,
             fillColor = "[None]",
-            strokeColor = "[Black]",
+            strokeColor,
             strokeWidth,
             strokeWeight,   // older name, still accepted
             cornerRadius = 0
         } = args;
-        const stroke = strokeWidth ?? strokeWeight ?? 1;
-        if (typeof stroke !== 'number' || stroke < 0) {
-            return formatErrorResponse('strokeWidth must be a number of points >= 0', "Create Master Rectangle");
-        }
+        const stroke = strokeWeightValue(strokeWidth ?? strokeWeight ?? 1);
+        if (stroke.error) return formatErrorResponse(stroke.error, "Create Master Rectangle");
         if (typeof cornerRadius !== 'number' || cornerRadius < 0) {
             return formatErrorResponse('cornerRadius must be a number of mm >= 0', "Create Master Rectangle");
         }
@@ -290,13 +290,12 @@ export class MasterSpreadHandlers {
             const masterSpread = doc.masterSpreads.itemByName(${JSON.stringify(masterName)});
             if (!masterSpread.isValid) return { success: false, error: 'Master spread not found: ' + ${JSON.stringify(masterName)} };
             const page = masterSpread.pages.item(0);
+            ${resolveStrokeSnippet('_stroke', strokeColor)}
             const rectangle = page.rectangles.add();
             ${withPointsUnitsSnippet(`rectangle.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
             ${colorResolverSnippet('_fillColor', fillColor)}
             if (_fillColor) rectangle.fillColor = _fillColor;
-            ${colorResolverSnippet('_strokeColor', strokeColor)}
-            if (_strokeColor) rectangle.strokeColor = _strokeColor;
-            rectangle.strokeWeight = ${JSON.stringify(stroke)};
+            ${applyStrokeSnippet('rectangle', '_stroke', stroke.value)}
             ${cornerRadius > 0 ? `
             const { CornerOptions } = require('indesign');
             for (const corner of ['topLeft', 'topRight', 'bottomLeft', 'bottomRight']) {

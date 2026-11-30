@@ -4,6 +4,7 @@
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
+import { strokeWeightValue, isNoStroke, NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 
 export class PageItemHandlers {
     /**
@@ -142,6 +143,13 @@ export class PageItemHandlers {
      */
     static async setPageItemProperties(args) {
         const { pageIndex, itemIndex, fillColor, strokeColor, strokeWeight, visible, locked } = args;
+        let weight = null;
+        if (strokeWeight !== undefined && strokeWeight !== null) {
+            const w = strokeWeightValue(strokeWeight);
+            if (w.error) return formatErrorResponse(w.error, "Set Page Item Properties");
+            weight = w.value;
+        }
+        const strokeNone = isNoStroke(strokeColor);
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
@@ -152,11 +160,18 @@ export class PageItemHandlers {
             const item = page.allPageItems[${itemIndex}];
             ${fillColor != null ? colorResolverSnippet('_fillColor', fillColor) : ''}
             ${fillColor != null ? 'if (_fillColor) item.fillColor = _fillColor;' : ''}
-            ${strokeColor != null ? colorResolverSnippet('_strokeColor', strokeColor) : ''}
-            ${strokeColor != null ? 'if (_strokeColor) item.strokeColor = _strokeColor;' : ''}
-            if (${strokeWeight} !== null && ${strokeWeight} !== undefined) {
-                item.strokeWeight = ${strokeWeight};
+            ${strokeColor != null && !strokeNone ? `${colorResolverSnippet('_strokeColor', strokeColor)}
+            if (!_strokeColor) return { success: false, error: 'Stroke color not found: ' + ${JSON.stringify(strokeColor)} };` : ''}
+            // A weight on an item without a stroke colour would make InDesign add the
+            // default colour (issue #6): refuse it before changing anything.
+            const _weight = ${JSON.stringify(weight)};
+            const _hasStroke = (() => { try { return item.strokeColor && item.strokeColor.name !== 'None'; } catch (e) { return false; } })();
+            if (_weight !== null && ${strokeColor == null || strokeNone} && !_hasStroke) {
+                return { success: false, error: 'The item has no stroke: give strokeColor together with strokeWeight' };
             }
+            ${strokeNone ? `item.strokeColor = ${NONE_SWATCH_EXPR};` : ''}
+            ${strokeColor != null && !strokeNone ? 'item.strokeColor = _strokeColor;' : ''}
+            if (_weight !== null && ${!strokeNone}) item.strokeWeight = _weight;
             if (${visible} !== null && ${visible} !== undefined) {
                 item.visible = ${visible};
             }

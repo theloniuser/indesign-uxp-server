@@ -8,6 +8,7 @@ import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { mmToPt, withPointsUnitsSnippet } from '../utils/geometryUtils.js';
 import { pageSnippet, pageItemSnippet, itemByIdSnippet, itemLocationExpr } from '../utils/targetUtils.js';
 import { styleLookupExpr, styleLookupSnippet, stylePathFnExpr } from '../utils/styleUtils.js';
+import { strokeWeightValue, resolveStrokeSnippet, applyStrokeSnippet, isNoStroke, NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 
 export class GraphicsHandlers {
     /**
@@ -25,6 +26,9 @@ export class GraphicsHandlers {
             strokeWidth = 1,
             cornerRadius = 0
         } = args;
+
+        const _weight = strokeWeightValue(strokeWidth);
+        if (_weight.error) return formatErrorResponse(_weight.error, "Create Rectangle");
 
         const hasAllCoords = x !== undefined && y !== undefined && width !== undefined && height !== undefined;
         const positioning = hasAllCoords
@@ -61,6 +65,7 @@ export class GraphicsHandlers {
             }
 
             try {
+                ${resolveStrokeSnippet('_stroke', strokeColor)}
                 const rect = page.rectangles.add();
                 ${withPointsUnitsSnippet(`
                 rect.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];
@@ -76,11 +81,7 @@ export class GraphicsHandlers {
 
                 ${colorResolverSnippet('_fillColor', fillColor)}
                 if (_fillColor) rect.fillColor = _fillColor;
-                ${colorResolverSnippet('_strokeColor', strokeColor)}
-                if (_strokeColor) {
-                    rect.strokeColor = _strokeColor;
-                    rect.strokeWeight = ${strokeWidth};
-                }
+                ${applyStrokeSnippet('rect', '_stroke', _weight.value)}
 
                 return { success: true };
             } catch(e) {
@@ -122,6 +123,9 @@ export class GraphicsHandlers {
             strokeWidth = 1
         } = args;
 
+        const _weight = strokeWeightValue(strokeWidth);
+        if (_weight.error) return formatErrorResponse(_weight.error, "Create Ellipse");
+
         const hasAllCoords = x !== undefined && y !== undefined && width !== undefined && height !== undefined;
         const positioning = hasAllCoords
             ? { x, y, width, height }
@@ -156,16 +160,13 @@ export class GraphicsHandlers {
             }
 
             try {
+                ${resolveStrokeSnippet('_stroke', strokeColor)}
                 const ellipse = page.ovals.add();
                 ${withPointsUnitsSnippet(`ellipse.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
 
                 ${colorResolverSnippet('_fillColor', fillColor)}
                 if (_fillColor) ellipse.fillColor = _fillColor;
-                ${colorResolverSnippet('_strokeColor', strokeColor)}
-                if (_strokeColor) {
-                    ellipse.strokeColor = _strokeColor;
-                    ellipse.strokeWeight = ${strokeWidth};
-                }
+                ${applyStrokeSnippet('ellipse', '_stroke', _weight.value)}
 
                 return { success: true };
             } catch(e) {
@@ -207,6 +208,9 @@ export class GraphicsHandlers {
             strokeWidth = 1
         } = args;
 
+        const _weight = strokeWeightValue(strokeWidth);
+        if (_weight.error) return formatErrorResponse(_weight.error, "Create Polygon");
+
         const hasAllCoords = x !== undefined && y !== undefined && width !== undefined && height !== undefined;
         const positioning = hasAllCoords
             ? { x, y, width, height }
@@ -233,17 +237,14 @@ export class GraphicsHandlers {
             }
 
             try {
+                ${resolveStrokeSnippet('_stroke', strokeColor)}
                 const polygon = page.polygons.add();
                 ${withPointsUnitsSnippet(`polygon.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
                 polygon.numberOfSides = ${sides};
 
                 ${colorResolverSnippet('_fillColor', fillColor)}
                 if (_fillColor) polygon.fillColor = _fillColor;
-                ${colorResolverSnippet('_strokeColor', strokeColor)}
-                if (_strokeColor) {
-                    polygon.strokeColor = _strokeColor;
-                    polygon.strokeWeight = ${strokeWidth};
-                }
+                ${applyStrokeSnippet('polygon', '_stroke', _weight.value)}
 
                 return { success: true };
             } catch(e) {
@@ -330,6 +331,8 @@ export class GraphicsHandlers {
             }
             const rect = page.rectangles.add();
             ${withPointsUnitsSnippet(`rect.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+            // No inherited document stroke; an object style applied below may still set one.
+            rect.strokeColor = ${NONE_SWATCH_EXPR};
 
             try {
                 rect.place(${JSON.stringify(filePath)});
@@ -396,6 +399,9 @@ export class GraphicsHandlers {
             transparency = 100
         } = args;
 
+        const _weight = strokeWeightValue(strokeWeight);
+        if (_weight.error) return formatErrorResponse(_weight.error, "Create Object Style");
+
         const _cornerRadiusPt = mmToPt(Number(cornerRadius) || 0);
 
         const code = `
@@ -409,11 +415,12 @@ export class GraphicsHandlers {
 
                 ${colorResolverSnippet('_fillColor', fillColor)}
                 if (_fillColor) objectStyle.fillColor = _fillColor;
+                ${isNoStroke(strokeColor) ? `objectStyle.strokeColor = ${NONE_SWATCH_EXPR};` : `
                 ${colorResolverSnippet('_strokeColor', strokeColor)}
                 if (_strokeColor) {
                     objectStyle.strokeColor = _strokeColor;
-                    objectStyle.strokeWeight = ${strokeWeight};
-                }
+                    objectStyle.strokeWeight = ${JSON.stringify(_weight.value)};
+                }`}
                 if (${_cornerRadiusPt} > 0) {
                     ${withPointsUnitsSnippet(`
                     const { CornerOptions } = require('indesign');

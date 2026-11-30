@@ -8,6 +8,7 @@ import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { mmToPt, withPointsUnitsSnippet } from '../utils/geometryUtils.js';
 import { pageSnippet, pageItemSnippet, itemLocationExpr } from '../utils/targetUtils.js';
 import { styleLookupExpr } from '../utils/styleUtils.js';
+import { NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 
 export class TextHandlers {
     /**
@@ -64,6 +65,7 @@ export class TextHandlers {
             }
             const frame = page.textFrames.add();
             ${withPointsUnitsSnippet(`frame.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+            frame.strokeColor = ${NONE_SWATCH_EXPR}; // no inherited document stroke (issue #6)
             frame.contents = ${JSON.stringify(content)};
 
             let styleMessage = '';
@@ -238,6 +240,7 @@ export class TextHandlers {
             try {
                 const textFrame = page.textFrames.add();
                 ${withPointsUnitsSnippet(`textFrame.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+                textFrame.strokeColor = ${NONE_SWATCH_EXPR}; // no inherited document stroke (issue #6)
 
                 const table = textFrame.insertionPoints.item(0).tables.add({
                     bodyRowCount: ${rows},

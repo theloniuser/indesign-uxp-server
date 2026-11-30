@@ -123,11 +123,11 @@ export const pageItemGroupToolDefinitions = [
                 },
                 strokeColor: {
                     type: 'string',
-                    description: 'Stroke color name'
+                    description: 'Stroke color: swatch name or "#RRGGBB", or "None" to remove the stroke'
                 },
                 strokeWeight: {
-                    type: 'number',
-                    description: 'Stroke weight'
+                    type: ['number', 'string'],
+                    description: 'Stroke weight: points as a number, or a string with units (e.g. "0.5pt"). On an item without a stroke, give strokeColor too: a weight alone would make InDesign add its default stroke colour.'
                 },
                 visible: {
                     type: 'boolean',

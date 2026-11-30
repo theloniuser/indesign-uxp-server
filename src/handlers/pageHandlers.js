@@ -4,6 +4,7 @@
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
+import { NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 
 export class PageHandlers {
     /**
@@ -534,6 +535,7 @@ export class PageHandlers {
             const pageHeight = pageBounds[2] - pageBounds[0];
             const backgroundRect = page.rectangles.add();
             backgroundRect.geometricBounds = [0, 0, pageHeight, pageWidth];
+            backgroundRect.strokeColor = ${NONE_SWATCH_EXPR}; // no inherited document stroke (issue #6)
             ${colorResolverSnippet('_bgColor', backgroundColor)}
             if (!_bgColor) {
                 ${colorResolverSnippet('_bgColorFallback', '#ffffff')}
