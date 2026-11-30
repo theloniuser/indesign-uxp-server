@@ -84,7 +84,11 @@ function handlerMethods() {
     return methods;
 }
 
-/** Argument names a handler body reads, or null if it passes `args` on whole. */
+/**
+ * Argument names a handler body reads, or null if it passes `args` on whole.
+ * A destructured argument counts as read only if its variable is used again in
+ * the body: destructuring it and never using it still ignores it.
+ */
 function readArgs(body) {
     const names = new Set();
     const destructure = /const\s*\{/g;
@@ -93,10 +97,13 @@ function readArgs(body) {
         const open = m.index + m[0].length - 1;
         const close = matchingBracket(body, open);
         if (!/^\s*=\s*args\b/.test(body.slice(close + 1))) continue;
+        const rest = body.slice(0, m.index) + body.slice(close + 1);
         for (const part of splitTopLevel(body.slice(open + 1, close))) {
             const code = part.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-            const name = /^\s*(?:\.\.\.)?([A-Za-z_$][\w$]*)/.exec(code)?.[1];
-            if (name) names.add(name);
+            const id = /^\s*(?:\.\.\.)?([A-Za-z_$][\w$]*)(?:\s*:\s*([A-Za-z_$][\w$]*))?/.exec(code);
+            if (!id) continue;
+            const local = id[2] || id[1];
+            if (new RegExp(`(^|[^\\w$.])${local.replace(/\$/g, '\\$')}(?![\\w$])`).test(rest)) names.add(id[1]);
         }
     }
     for (const a of body.matchAll(/\bargs\.([A-Za-z_$][\w$]*)/g)) names.add(a[1]);
