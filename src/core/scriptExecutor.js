@@ -1,6 +1,8 @@
 /**
  * Core script execution functionality
  */
+import { ensureBridge, waitForPlugin } from './bridgeLauncher.js';
+
 const BRIDGE_URL = 'http://127.0.0.1:3000';
 
 // L1: read auth token from env — must match BRIDGE_TOKEN set when starting bridge/server.js
@@ -18,7 +20,7 @@ export class ScriptExecutor {
      * @param {string} code - JS code with `app` in scope (UXP InDesign API)
      * @returns {any} The serialized result
      */
-    static async executeViaUXP(code) {
+    static async executeViaUXP(code, { retried = false } = {}) {
         let response;
         try {
             // L5: 35s timeout — slightly longer than bridge's 30s execution timeout so we
@@ -31,9 +33,20 @@ export class ScriptExecutor {
             });
         } catch (err) {
             // Fast-fail with a clear message when the bridge process isn't running (L5)
+            // Connection refused: the bridge this server relied on is gone (e.g. the other
+            // MCP server instance that hosted it exited). Start one here and retry once.
+            if (!retried && err.name === 'TypeError') {
+                const state = await ensureBridge();
+                if (state !== 'failed') {
+                    // A fresh bridge has no plugin yet; the plugin reconnects within ~3 s.
+                    await waitForPlugin(5000);
+                    return ScriptExecutor.executeViaUXP(code, { retried: true });
+                }
+            }
             if (err.name === 'TimeoutError' || err.name === 'TypeError' || err.code === 'ECONNREFUSED') {
                 throw new Error(
-                    'Bridge not reachable. Start it first: cd bridge && node server.js'
+                    'Bridge not reachable on 127.0.0.1:3000 and it could not be started here. ' +
+                    'Check that ports 3000/3001 are free, or start it manually: node bridge/server.js'
                 );
             }
             throw err;
