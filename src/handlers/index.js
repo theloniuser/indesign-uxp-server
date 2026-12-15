@@ -18,6 +18,9 @@ export { StyleHandlers } from './styleHandlers.js';
 export { MasterSpreadHandlers } from './masterSpreadHandlers.js';
 export { PageItemHandlers } from './pageItemHandlers.js';
 export { GroupHandlers } from './groupHandlers.js';
+export { LayerHandlers } from './layerHandlers.js';
+export { SpreadHandlers } from './spreadHandlers.js';
+export { TocHandlers } from './tocHandlers.js';
 
 // Multi-Document and Production
 export { BookHandlers } from './bookHandlers.js';

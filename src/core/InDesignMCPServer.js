@@ -11,6 +11,9 @@ import {
     ExportHandlers,
     GraphicsHandlers,
     GroupHandlers,
+    LayerHandlers,
+    SpreadHandlers,
+    TocHandlers,
     HelpHandlers,
     MasterSpreadHandlers,
     PageHandlers,
@@ -47,10 +50,14 @@ export class InDesignMCPServer {
             const { name, arguments: args } = request.params;
 
             try {
-                const result = await this.handleToolCall(name, args);
-                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+                const result = await this.handleToolCall(name, args ?? {});
+                const response = { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+                // Handlers report failure as { success: false } (formatErrorResponse); flag it
+                // so MCP clients don't treat a failed call as a successful one.
+                if (result && result.success === false) response.isError = true;
+                return response;
             } catch (error) {
-                return { content: [{ type: 'text', text: `Error: ${error.message}` }] };
+                return { content: [{ type: 'text', text: `Error: ${error.message}` }], isError: true };
             }
         });
     }
@@ -83,8 +90,15 @@ export class InDesignMCPServer {
             case 'find_text_in_document': return await DocumentHandlers.findTextInDocument(args);
 
             // Document Layers & Organization
-            case 'get_document_layers': return await DocumentHandlers.getDocumentLayers(args);
-            case 'organize_document_layers': return await DocumentHandlers.organizeDocumentLayers(args);
+            case 'get_document_layers': return await LayerHandlers.getDocumentLayers(args);
+            case 'organize_document_layers': return await LayerHandlers.organizeDocumentLayers(args);
+            case 'create_layer': return await LayerHandlers.createLayer(args);
+            case 'set_layer_properties': return await LayerHandlers.setLayerProperties(args);
+            case 'list_spreads': return await SpreadHandlers.listSpreads();
+            case 'get_spread_info': return await SpreadHandlers.getSpreadInfo(args);
+            case 'duplicate_spread': return await SpreadHandlers.duplicateSpread(args);
+            case 'list_toc_styles': return await TocHandlers.listTocStyles();
+            case 'update_toc': return await TocHandlers.updateToc(args);
 
             // Document Hyperlinks & Interactivity
             case 'get_document_hyperlinks': return await DocumentHandlers.getDocumentHyperlinks(args);
@@ -164,6 +178,7 @@ export class InDesignMCPServer {
 
             // Export Functions
             case 'export_pdf': return await ExportHandlers.exportPDF(args);
+            case 'export_epub': return await ExportHandlers.exportEpub(args);
             case 'export_images': return await ExportHandlers.exportImages(args);
             case 'package_document': return await ExportHandlers.packageDocument(args);
 
@@ -177,6 +192,9 @@ export class InDesignMCPServer {
             case 'create_master_rectangle': return await MasterSpreadHandlers.createMasterRectangle(args);
             case 'create_master_guides': return await MasterSpreadHandlers.createMasterGuides(args);
             case 'get_master_spread_info': return await MasterSpreadHandlers.getMasterSpreadInfo(args);
+            case 'get_page_master_items': return await MasterSpreadHandlers.getPageMasterItems(args);
+            case 'override_master_items': return await MasterSpreadHandlers.overrideMasterItems(args);
+            case 'remove_master_overrides': return await MasterSpreadHandlers.removeMasterOverrides(args);
 
             // Book Management
             case 'create_book': return await BookHandlers.createBook(args);

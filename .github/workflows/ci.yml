@@ -1,0 +1,52 @@
+# Checks that need no InDesign: syntax of every file, the tool registry and
+# schema/handler parameters, and a start-up of the MCP server with its bridge
+# (the end-to-end tests skip themselves without InDesign).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 18 }
+          - { os: ubuntu-latest, node: 20 }
+          - { os: ubuntu-latest, node: 22 }
+          - { os: windows-latest, node: 22 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            bridge/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix bridge
+
+      - name: Syntax
+        run: npm run check:syntax
+
+      - name: Tool registry and parameters
+        run: npm run test:static
+
+      - name: MCP server start-up (end-to-end tests skip without InDesign)
+        run: npm run test:mcp

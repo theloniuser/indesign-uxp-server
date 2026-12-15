@@ -3,6 +3,7 @@
  */
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
+import { pageBoundsMmExpr } from '../utils/geometryUtils.js';
 
 export class GroupHandlers {
     /**
@@ -154,7 +155,7 @@ export class GroupHandlers {
                 id: item.id,
                 visible: item.visible,
                 locked: item.locked,
-                geometricBounds: item.geometricBounds,
+                geometricBoundsMm: ${pageBoundsMmExpr('item')},
                 itemCount: contents.length,
                 contents
             };
@@ -265,7 +266,7 @@ export class GroupHandlers {
                         visible: item.visible,
                         locked: item.locked,
                         itemCount,
-                        geometricBounds: item.geometricBounds
+                        geometricBoundsMm: ${pageBoundsMmExpr('item')}
                     });
                 }
             }
