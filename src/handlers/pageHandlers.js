@@ -4,6 +4,8 @@
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
+import { NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
+import { pageSnippet } from '../utils/targetUtils.js';
 
 export class PageHandlers {
     /**
@@ -106,17 +108,46 @@ export class PageHandlers {
     }
 
     /**
+     * Build the UXP snippet that resolves position/referencePageIndex to
+     * (LocationOptions, reference page). Sets `loc` and `ref`, or returns an error.
+     */
+    static locationSnippet(position, referencePageIndex) {
+        return `
+            const { LocationOptions } = require('indesign');
+            const pos = ${JSON.stringify(String(position || 'AT_END').toUpperCase())};
+            const locMap = {
+                AT_END: LocationOptions.AT_END ?? LocationOptions.atEnd,
+                AT_BEGINNING: LocationOptions.AT_BEGINNING ?? LocationOptions.atBeginning,
+                BEFORE: LocationOptions.BEFORE ?? LocationOptions.before,
+                AFTER: LocationOptions.AFTER ?? LocationOptions.after,
+            };
+            if (!(pos in locMap)) return { success: false, error: 'Invalid position: ' + pos + ' (use AT_END, AT_BEGINNING, BEFORE or AFTER)' };
+            const loc = locMap[pos];
+            let ref;
+            if (pos === 'BEFORE' || pos === 'AFTER') {
+                const refIndex = ${JSON.stringify(referencePageIndex ?? null)};
+                if (refIndex === null || refIndex < 0 || refIndex >= doc.pages.length) {
+                    return { success: false, error: 'referencePageIndex (0-based, in range) is required for ' + pos };
+                }
+                ref = doc.pages.item(refIndex);
+            }
+        `;
+    }
+
+    /**
      * Duplicate a specific page
      */
     static async duplicatePage(args) {
-        const { pageIndex } = args;
+        const { pageIndex, position = 'AT_END', referencePageIndex } = args;
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
+            if (${JSON.stringify(pageIndex ?? null)} === null || ${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
+            ${PageHandlers.locationSnippet(position, referencePageIndex)}
             const originalPage = doc.pages.item(${pageIndex});
-            const newPage = originalPage.duplicate();
+            // position used to be ignored: every duplicate landed right after the original.
+            const newPage = ref ? originalPage.duplicate(loc, ref) : originalPage.duplicate(loc);
             return { success: true, newPageIndex: newPage.documentOffset, totalPages: doc.pages.length };
         `;
 
@@ -130,22 +161,20 @@ export class PageHandlers {
      * Move a page to a different position
      */
     static async movePage(args) {
-        const { pageIndex, newPosition } = args;
+        // Schema name is position; newPosition kept for callers of the old handler name.
+        const { pageIndex, position, newPosition, referencePageIndex, binding = 'DEFAULT_VALUE' } = args;
 
         const code = `
-            const { LocationOptions } = require('indesign');
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
+            if (${JSON.stringify(pageIndex ?? null)} === null || ${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
+            ${PageHandlers.locationSnippet(position ?? newPosition, referencePageIndex)}
+            const { BindingOptions } = require('indesign');
+            const bindKey = ${JSON.stringify(String(binding).toUpperCase())};
+            const bind = BindingOptions[bindKey];
+            if (bind === undefined) return { success: false, error: 'Invalid binding: ' + bindKey };
             const page = doc.pages.item(${pageIndex});
-            const locMap = {
-                AT_END: LocationOptions.atEnd,
-                AT_BEGINNING: LocationOptions.atBeginning,
-                BEFORE: LocationOptions.before,
-                AFTER: LocationOptions.after
-            };
-            const loc = locMap[${JSON.stringify(newPosition)}] || LocationOptions.atEnd;
-            page.move(loc);
+            page.move(loc, ref, bind);
             return { success: true, pageIndex: page.documentOffset };
         `;
 
@@ -466,22 +495,41 @@ export class PageHandlers {
      * Get a summary of content on a page
      */
     static async getPageContentSummary(args) {
-        const { pageIndex } = args;
+        const { pageIndex = 0, previewLength = 200 } = args;
+        if (!Number.isInteger(previewLength) || previewLength < 0 || previewLength > 5000) {
+            return formatErrorResponse('previewLength must be an integer between 0 and 5000', "Get Page Content Summary");
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
+            ${pageSnippet(pageIndex)}
+            // allPageItems includes items inside groups and frames.
+            const items = page.allPageItems;
+            const counts = {};
+            for (const it of items) counts[it.constructorName] = (counts[it.constructorName] || 0) + 1;
+            const max = ${previewLength};
+            const texts = [];
+            for (const it of items) {
+                if (it.constructorName !== 'TextFrame') continue;
+                const s = String(it.contents || '');
+                texts.push({
+                    itemId: it.id,
+                    inGroup: it.parent.constructorName === 'Group',
+                    characters: s.length,
+                    overflows: !!it.overflows,
+                    preview: s.length > max ? s.slice(0, max) + '…' : s
+                });
+            }
             return {
                 success: true,
+                pageIndex: _pageIndex,
                 pageName: page.name,
-                textFrames: page.textFrames?.length ?? 0,
-                rectangles: page.rectangles?.length ?? 0,
-                ellipses: page.ovals?.length ?? 0,
-                graphics: page.graphics?.length ?? 0,
-                groups: page.groups?.length ?? 0,
-                totalItems: page.allPageItems ? page.allPageItems.length : (page.pageItems ? page.pageItems.length : 0)
+                appliedMaster: page.appliedMaster && page.appliedMaster.isValid ? page.appliedMaster.name : null,
+                totalItems: items.length,
+                counts,
+                images: page.allGraphics.length,
+                texts
             };
         `;
 
@@ -507,6 +555,7 @@ export class PageHandlers {
             const pageHeight = pageBounds[2] - pageBounds[0];
             const backgroundRect = page.rectangles.add();
             backgroundRect.geometricBounds = [0, 0, pageHeight, pageWidth];
+            backgroundRect.strokeColor = ${NONE_SWATCH_EXPR}; // no inherited document stroke (issue #6)
             ${colorResolverSnippet('_bgColor', backgroundColor)}
             if (!_bgColor) {
                 ${colorResolverSnippet('_bgColorFallback', '#ffffff')}

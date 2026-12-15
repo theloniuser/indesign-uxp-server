@@ -246,13 +246,13 @@ export const pageToolDefinitions = [
     },
     {
         name: 'get_page_content_summary',
-        description: 'Get a summary of content on a page',
+        description: 'Summarize a page: page name and master, item counts by type (including items in groups), number of images, and every text frame with its itemId, length, overset state and the start of its text',
         inputSchema: {
             type: 'object',
             properties: {
-                pageIndex: { type: 'number', description: 'Page index' },
+                pageIndex: { type: 'integer', description: 'Page index, 0-based over the whole document (not the printed page number)', default: 0 },
+                previewLength: { type: 'integer', description: 'Characters of text shown per text frame (0-5000)', default: 200 },
             },
-            required: ['pageIndex'],
         },
     },
     {

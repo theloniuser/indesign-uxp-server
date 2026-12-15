@@ -122,7 +122,7 @@ export const documentToolDefinitions = [
     },
     {
         name: 'get_document_styles',
-        description: 'Get all styles in the document',
+        description: 'Get the paths of all styles of one type, including those in style groups ("Group/Style")',
         inputSchema: {
             type: 'object',
             properties: {
@@ -322,26 +322,25 @@ export const documentToolDefinitions = [
     // =================== DOCUMENT GRID & LAYOUT ===================
     {
         name: 'get_document_grid_settings',
-        description: 'Get comprehensive grid settings for the document',
+        description: 'Get the document and baseline grid settings (lengths in the document units, which are reported)',
         inputSchema: { type: 'object', properties: {} },
     },
     {
         name: 'set_document_grid_settings',
-        description: 'Set comprehensive grid settings for the document',
+        description: 'Set document and baseline grid settings. Only the settings given are changed; any setting that InDesign rejects is reported.',
         inputSchema: {
             type: 'object',
             properties: {
-                documentGrid: { type: 'boolean', description: 'Enable/disable document grid' },
-                documentGridColor: { type: 'string', description: 'Document grid color' },
-                documentGridIncrement: { type: 'string', description: 'Document grid increment (e.g., "12pt")' },
-                documentGridSubdivision: { type: 'number', description: 'Document grid subdivision' },
-                baselineGrid: { type: 'boolean', description: 'Enable/disable baseline grid' },
-                baselineGridColor: { type: 'string', description: 'Baseline grid color' },
-                baselineGridIncrement: { type: 'string', description: 'Baseline grid increment (e.g., "12pt")' },
-                baselineGridOffset: { type: 'string', description: 'Baseline grid offset (e.g., "0pt")' },
-                baselineGridViewThreshold: { type: 'number', description: 'Baseline grid view threshold' },
-                gridViewThreshold: { type: 'number', description: 'Grid view threshold' },
-                gridAlignment: { type: 'string', enum: ['ALIGN_TO_GRID', 'ALIGN_TO_BASELINE_GRID', 'ALIGN_TO_DOCUMENT_GRID'], description: 'Grid alignment option' },
+                documentGrid: { type: 'boolean', description: 'Show or hide the document grid' },
+                documentGridColor: { type: 'string', description: 'Document grid color: a UI color name (e.g. LIGHT_GRAY), "#RRGGBB" or "r,g,b"' },
+                documentGridIncrement: { type: ['number', 'string'], description: 'Gridline every: number in mm, or a string with units (e.g. "12pt"). Applied horizontally and vertically.' },
+                documentGridSubdivision: { type: 'integer', description: 'Subdivisions between gridlines. Applied horizontally and vertically.' },
+                baselineGrid: { type: 'boolean', description: 'Show or hide the baseline grid' },
+                baselineGridColor: { type: 'string', description: 'Baseline grid color: a UI color name (e.g. LIGHT_BLUE), "#RRGGBB" or "r,g,b"' },
+                baselineGridIncrement: { type: ['number', 'string'], description: 'Baseline increment: number in mm, or a string with units (e.g. "12pt")' },
+                baselineGridOffset: { type: ['number', 'string'], description: 'Baseline grid start: number in mm, or a string with units (e.g. "0pt")' },
+                baselineGridRelativeTo: { type: 'string', enum: ['TOP_OF_PAGE', 'TOP_MARGIN'], description: 'What the baseline grid start is measured from' },
+                baselineGridViewThreshold: { type: 'number', description: 'Zoom percentage below which the baseline grid is hidden (5-4000)' },
             },
         },
     },

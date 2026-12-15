@@ -6,6 +6,9 @@ import { formatResponse, formatErrorResponse, escapeJsxString } from '../utils/s
 import { sessionManager } from '../core/sessionManager.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
 import { mmToPt, withPointsUnitsSnippet } from '../utils/geometryUtils.js';
+import { pageSnippet, pageItemSnippet, itemByIdSnippet, itemLocationExpr } from '../utils/targetUtils.js';
+import { styleLookupExpr, styleLookupSnippet, stylePathFnExpr } from '../utils/styleUtils.js';
+import { strokeWeightValue, resolveStrokeSnippet, applyStrokeSnippet, isNoStroke, NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 
 export class GraphicsHandlers {
     /**
@@ -23,6 +26,9 @@ export class GraphicsHandlers {
             strokeWidth = 1,
             cornerRadius = 0
         } = args;
+
+        const _weight = strokeWeightValue(strokeWidth);
+        if (_weight.error) return formatErrorResponse(_weight.error, "Create Rectangle");
 
         const hasAllCoords = x !== undefined && y !== undefined && width !== undefined && height !== undefined;
         const positioning = hasAllCoords
@@ -59,6 +65,7 @@ export class GraphicsHandlers {
             }
 
             try {
+                ${resolveStrokeSnippet('_stroke', strokeColor)}
                 const rect = page.rectangles.add();
                 ${withPointsUnitsSnippet(`
                 rect.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];
@@ -74,11 +81,7 @@ export class GraphicsHandlers {
 
                 ${colorResolverSnippet('_fillColor', fillColor)}
                 if (_fillColor) rect.fillColor = _fillColor;
-                ${colorResolverSnippet('_strokeColor', strokeColor)}
-                if (_strokeColor) {
-                    rect.strokeColor = _strokeColor;
-                    rect.strokeWeight = ${strokeWidth};
-                }
+                ${applyStrokeSnippet('rect', '_stroke', _weight.value)}
 
                 return { success: true };
             } catch(e) {
@@ -120,6 +123,9 @@ export class GraphicsHandlers {
             strokeWidth = 1
         } = args;
 
+        const _weight = strokeWeightValue(strokeWidth);
+        if (_weight.error) return formatErrorResponse(_weight.error, "Create Ellipse");
+
         const hasAllCoords = x !== undefined && y !== undefined && width !== undefined && height !== undefined;
         const positioning = hasAllCoords
             ? { x, y, width, height }
@@ -154,16 +160,13 @@ export class GraphicsHandlers {
             }
 
             try {
+                ${resolveStrokeSnippet('_stroke', strokeColor)}
                 const ellipse = page.ovals.add();
                 ${withPointsUnitsSnippet(`ellipse.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
 
                 ${colorResolverSnippet('_fillColor', fillColor)}
                 if (_fillColor) ellipse.fillColor = _fillColor;
-                ${colorResolverSnippet('_strokeColor', strokeColor)}
-                if (_strokeColor) {
-                    ellipse.strokeColor = _strokeColor;
-                    ellipse.strokeWeight = ${strokeWidth};
-                }
+                ${applyStrokeSnippet('ellipse', '_stroke', _weight.value)}
 
                 return { success: true };
             } catch(e) {
@@ -205,6 +208,9 @@ export class GraphicsHandlers {
             strokeWidth = 1
         } = args;
 
+        const _weight = strokeWeightValue(strokeWidth);
+        if (_weight.error) return formatErrorResponse(_weight.error, "Create Polygon");
+
         const hasAllCoords = x !== undefined && y !== undefined && width !== undefined && height !== undefined;
         const positioning = hasAllCoords
             ? { x, y, width, height }
@@ -231,17 +237,14 @@ export class GraphicsHandlers {
             }
 
             try {
+                ${resolveStrokeSnippet('_stroke', strokeColor)}
                 const polygon = page.polygons.add();
                 ${withPointsUnitsSnippet(`polygon.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
                 polygon.numberOfSides = ${sides};
 
                 ${colorResolverSnippet('_fillColor', fillColor)}
                 if (_fillColor) polygon.fillColor = _fillColor;
-                ${colorResolverSnippet('_strokeColor', strokeColor)}
-                if (_strokeColor) {
-                    polygon.strokeColor = _strokeColor;
-                    polygon.strokeWeight = ${strokeWidth};
-                }
+                ${applyStrokeSnippet('polygon', '_stroke', _weight.value)}
 
                 return { success: true };
             } catch(e) {
@@ -279,8 +282,28 @@ export class GraphicsHandlers {
             width,
             height,
             pageIndex = null,
-            applyObjectStyle = ''
+            applyObjectStyle = '',
+            linkImage = true,
+            scale,
+            fitMode = 'PROPORTIONALLY'
         } = args;
+
+        // fitMode names -> FitOptions applied in order. NONE keeps the image at 100%.
+        const fitSteps = {
+            PROPORTIONALLY: ['PROPORTIONALLY', 'CENTER_CONTENT'],
+            FILL_FRAME: ['FILL_PROPORTIONALLY', 'CENTER_CONTENT'],
+            FIT_CONTENT: ['CONTENT_TO_FRAME'],
+            FIT_FRAME: ['FRAME_TO_CONTENT'],
+            NONE: [],
+        };
+        if (!fitSteps[fitMode]) {
+            return formatErrorResponse('Invalid fitMode. Use: ' + Object.keys(fitSteps).join(', '), "Place Image");
+        }
+        if (scale !== undefined && (typeof scale !== 'number' || scale < 1 || scale > 1000)) {
+            return formatErrorResponse('scale must be a percentage between 1 and 1000', "Place Image");
+        }
+        // With a scale, the image keeps that scale: only FIT_FRAME (frame to content) still applies.
+        const steps = scale !== undefined ? (fitMode === 'FIT_FRAME' ? ['FRAME_TO_CONTENT'] : []) : fitSteps[fitMode];
 
         const hasAllCoords = x !== undefined && y !== undefined && width !== undefined && height !== undefined;
         const positioning = hasAllCoords
@@ -308,19 +331,39 @@ export class GraphicsHandlers {
             }
             const rect = page.rectangles.add();
             ${withPointsUnitsSnippet(`rect.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
+            // No inherited document stroke; an object style applied below may still set one.
+            rect.strokeColor = ${NONE_SWATCH_EXPR};
 
             try {
                 rect.place(${JSON.stringify(filePath)});
+                const graphic = rect.allGraphics[0];
 
-                const objectStyleName = ${JSON.stringify(applyObjectStyle)};
-                if (objectStyleName) {
-                    try {
-                        const oStyle = doc.objectStyles.itemByName(objectStyleName);
-                        if (oStyle.isValid) rect.appliedObjectStyle = oStyle;
-                    } catch(e) {}
-                }
+                let styleNote = '';
+                ${applyObjectStyle ? `
+                try {
+                    const oFound = ${styleLookupExpr('object', applyObjectStyle)};
+                    if (oFound.style) { rect.appliedObjectStyle = oFound.style; styleNote = '; object style ' + oFound.path + ' applied'; }
+                    else styleNote = '; ' + oFound.error;
+                } catch(e) { styleNote = '; object style not applied: ' + e.message; }` : ''}
 
-                return { success: true, message: 'Image placed at ' + ${JSON.stringify(filePath)} };
+                // After the object style, so explicit scale and fitting win over the style's frame fitting options.
+                ${scale !== undefined ? `graphic.horizontalScale = ${scale}; graphic.verticalScale = ${scale};` : ''}
+                const { FitOptions } = require('indesign');
+                for (const step of ${JSON.stringify(steps)}) rect.fit(FitOptions[step]);
+
+                let linkNote = '';
+                ${linkImage === false ? `
+                try { graphic.itemLink.unlink(); linkNote = '; embedded'; }
+                catch (e) { linkNote = '; could not embed: ' + e.message; }` : ''}
+
+                return {
+                    success: true,
+                    message: 'Image placed at ' + ${JSON.stringify(filePath)} + styleNote + linkNote,
+                    frameId: rect.id,
+                    imageId: graphic.id,
+                    scale: [graphic.horizontalScale, graphic.verticalScale],
+                    effectivePpi: graphic.effectivePpi
+                };
             } catch(e) {
                 rect.remove();
                 return { success: false, error: 'Failed to place image: ' + e.message };
@@ -339,7 +382,7 @@ export class GraphicsHandlers {
         }
 
         return result?.success ?
-            formatResponse(result.message, "Place Image") :
+            formatResponse(`${result.message} (frame itemId ${result.frameId}, image itemId ${result.imageId}, scale ${result.scale?.map(n => Math.round(n * 10) / 10).join('/')}%, effective ppi ${result.effectivePpi?.map(Math.round).join('/')})`, "Place Image") :
             formatErrorResponse(result?.error || 'Failed to place image', "Place Image");
     }
 
@@ -356,6 +399,9 @@ export class GraphicsHandlers {
             transparency = 100
         } = args;
 
+        const _weight = strokeWeightValue(strokeWeight);
+        if (_weight.error) return formatErrorResponse(_weight.error, "Create Object Style");
+
         const _cornerRadiusPt = mmToPt(Number(cornerRadius) || 0);
 
         const code = `
@@ -369,11 +415,12 @@ export class GraphicsHandlers {
 
                 ${colorResolverSnippet('_fillColor', fillColor)}
                 if (_fillColor) objectStyle.fillColor = _fillColor;
+                ${isNoStroke(strokeColor) ? `objectStyle.strokeColor = ${NONE_SWATCH_EXPR};` : `
                 ${colorResolverSnippet('_strokeColor', strokeColor)}
                 if (_strokeColor) {
                     objectStyle.strokeColor = _strokeColor;
-                    objectStyle.strokeWeight = ${strokeWeight};
-                }
+                    objectStyle.strokeWeight = ${JSON.stringify(_weight.value)};
+                }`}
                 if (${_cornerRadiusPt} > 0) {
                     ${withPointsUnitsSnippet(`
                     const { CornerOptions } = require('indesign');
@@ -411,11 +458,12 @@ export class GraphicsHandlers {
             const doc = app.activeDocument;
 
             const styles = [];
-            for (let i = 0; i < doc.objectStyles.length; i++) {
-                const style = doc.objectStyles.item(i);
+            const pathOf = ${stylePathFnExpr};
+            for (const style of doc.allObjectStyles) {
                 if (style.isValid) {
                     styles.push({
                         name: style.name,
+                        path: pathOf(style),
                         fillColor: style.fillColor ? style.fillColor.name : 'None',
                         strokeColor: style.strokeColor ? style.strokeColor.name : 'None',
                         strokeWeight: style.strokeWeight,
@@ -431,7 +479,7 @@ export class GraphicsHandlers {
         if (result?.success) {
             const lines = ['=== OBJECT STYLES ==='];
             for (const s of (result.styles || [])) {
-                lines.push(`Name: ${s.name}`);
+                lines.push(`Name: ${s.name}${s.path !== s.name ? ` (path: ${s.path})` : ''}`);
                 lines.push(`  Fill Color: ${s.fillColor}`);
                 lines.push(`  Stroke Color: ${s.strokeColor}`);
                 lines.push(`  Stroke Weight: ${s.strokeWeight}`);
@@ -450,41 +498,34 @@ export class GraphicsHandlers {
         const {
             styleName,
             itemType = 'rectangle',
-            itemIndex = 0
+            itemIndex = 0,
+            pageIndex = 0,
+            itemId
         } = args;
+
+        const targets = {
+            rectangle: { collection: 'rectangles', types: ['Rectangle'], label: 'rectangle' },
+            ellipse: { collection: 'ovals', types: ['Oval'], label: 'ellipse' },
+            polygon: { collection: 'polygons', types: ['Polygon'], label: 'polygon' },
+            textFrame: { collection: 'textFrames', types: ['TextFrame'], label: 'text frame' },
+        };
+        const target = targets[itemType];
+        if (!target) {
+            return formatErrorResponse('Invalid item type. Use: rectangle, ellipse, polygon, or textFrame', "Apply Object Style");
+        }
 
         const code = `
             if (app.documents.length === 0) {
                 return { success: false, error: 'No document open' };
             }
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
+            ${pageItemSnippet('item', { itemId, pageIndex, index: itemIndex, ...target })}
 
             try {
-                const objectStyle = doc.objectStyles.itemByName(${JSON.stringify(styleName)});
-                if (!objectStyle.isValid) {
-                    return { success: false, error: "Object style '${styleName}' not found" };
-                }
-
-                let item;
-                const type = ${JSON.stringify(itemType)};
-                const idx = ${itemIndex};
-
-                if (type === 'rectangle') {
-                    if (idx >= page.rectangles.length) return { success: false, error: 'Rectangle index out of range' };
-                    item = page.rectangles.item(idx);
-                } else if (type === 'ellipse') {
-                    if (idx >= page.ovals.length) return { success: false, error: 'Ellipse index out of range' };
-                    item = page.ovals.item(idx);
-                } else if (type === 'polygon') {
-                    if (idx >= page.polygons.length) return { success: false, error: 'Polygon index out of range' };
-                    item = page.polygons.item(idx);
-                } else {
-                    return { success: false, error: 'Invalid item type. Use: rectangle, ellipse, or polygon' };
-                }
+                ${styleLookupSnippet('objectStyle', 'object', styleName)}
 
                 item.appliedObjectStyle = objectStyle;
-                return { success: true };
+                return { success: true, stylePath: objectStylePath, ...${itemLocationExpr('item')} };
             } catch(e) {
                 return { success: false, error: 'Error applying object style: ' + e.message };
             }
@@ -492,7 +533,7 @@ export class GraphicsHandlers {
 
         const result = await ScriptExecutor.executeViaUXP(code);
         return result?.success ?
-            formatResponse(`Object style '${styleName}' applied successfully`, "Apply Object Style") :
+            formatResponse(`Object style '${result.stylePath}' applied to item ${result.itemId} (page ${result.pageName ?? 'none'})`, "Apply Object Style") :
             formatErrorResponse(result?.error || 'Failed to apply object style', "Apply Object Style");
     }
 
@@ -500,27 +541,40 @@ export class GraphicsHandlers {
      * Get image information
      */
     static async getImageInfo(args) {
-        const { itemIndex = 0 } = args;
+        const { itemIndex = 0, pageIndex = 0, itemId } = args;
 
         const code = `
             if (app.documents.length === 0) {
                 return { success: false, error: 'No document open' };
             }
             const doc = app.activeDocument;
-            const page = doc.pages.item(0);
+            ${itemId !== undefined && itemId !== null ? `
+            ${itemByIdSnippet('found', itemId)}
+            // Accept the ID of the graphic itself or of the frame that holds it.
+            let graphic = null;
+            let idx = 0;
+            const containers = ['Rectangle', 'Oval', 'Polygon', 'GraphicLine', 'TextFrame', 'Group'];
+            if (!containers.includes(found.constructorName)) {
+                graphic = found;
+            } else {
+                const inner = found.allGraphics;
+                if (!inner || inner.length === 0) return { success: false, error: 'itemId ' + _itemId + ' (' + found.constructorName + ') holds no image' };
+                graphic = inner[0];
+            }
+            ` : `
+            ${pageSnippet(pageIndex)}
+            const allGraphics = page.allGraphics;
+            if (!allGraphics || allGraphics.length === 0) {
+                return { success: false, error: 'No images found on page index ' + _pageIndex };
+            }
+            const idx = ${JSON.stringify(itemIndex)};
+            if (!Number.isInteger(idx) || idx < 0 || idx >= allGraphics.length) {
+                return { success: false, error: 'Image index ' + idx + ' not found. Images on page index ' + _pageIndex + ': ' + allGraphics.length };
+            }
+            const graphic = allGraphics[idx];
+            `}
 
             try {
-                const allGraphics = page.allGraphics;
-                if (!allGraphics || allGraphics.length === 0) {
-                    return { success: false, error: 'No images found on page' };
-                }
-
-                const idx = ${itemIndex};
-                if (idx >= allGraphics.length) {
-                    return { success: false, error: 'Image index ' + idx + ' not found. Total images: ' + allGraphics.length };
-                }
-
-                const graphic = allGraphics[idx];
                 let filePath = '';
                 let fileName = '';
                 let linkStatus = '';
@@ -533,6 +587,8 @@ export class GraphicsHandlers {
                 return {
                     success: true,
                     index: idx,
+                    ...${itemLocationExpr('graphic')},
+                    frameId: (() => { try { return graphic.parent ? graphic.parent.id : null; } catch (e) { return null; } })(),
                     filePath: filePath,
                     fileName: fileName,
                     linkStatus: linkStatus,
@@ -551,7 +607,7 @@ export class GraphicsHandlers {
         if (result?.success) {
             const lines = [
                 '=== IMAGE INFORMATION ===',
-                `Image ${result.index}:`,
+                `Image ${result.index} (itemId ${result.itemId}, frame ${result.frameId ?? 'none'}, page ${result.pageName ?? 'none'}):`,
                 `  File Path: ${result.filePath}`,
                 `  File Name: ${result.fileName}`,
                 `  Link Status: ${result.linkStatus}`,

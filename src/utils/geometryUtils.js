@@ -36,3 +36,38 @@ export function withPointsUnitsSnippet(bodyCode) {
                 }
     `;
 }
+
+/**
+ * A measurement for an InDesign property, as a string with units so it does not
+ * depend on the document's ruler units: numbers are millimetres, strings must
+ * carry units ("12pt", "5mm", "0.5in", "1p6").
+ * @param {number|string} value
+ * @returns {{ value: string } | { error: string }}
+ */
+export function measurement(value) {
+    if (typeof value === 'number' && Number.isFinite(value)) return { value: `${value}mm` };
+    if (typeof value === 'string') {
+        const v = value.trim();
+        if (/^-?\d*\.?\d+\s*(mm|cm|pt|in|px)$/i.test(v) || /^-?\d+p\d*\.?\d*$/i.test(v)) return { value: v };
+    }
+    return { error: `Invalid measurement ${JSON.stringify(value)}: use a number in mm or a string with units such as "12pt" or "5mm"` };
+}
+
+/**
+ * UXP expression: an item's geometricBounds [top, left, bottom, right] in mm,
+ * whatever the document's ruler units. `doc` must be in scope.
+ * @param {string} itemVar
+ * @returns {string}
+ */
+export function boundsMmExpr(itemVar) {
+    return `(() => {
+                const vp = doc.viewPreferences;
+                const h = vp.horizontalMeasurementUnits, v = vp.verticalMeasurementUnits;
+                const { MeasurementUnits } = require('indesign');
+                vp.horizontalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+                vp.verticalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+                try { return ${itemVar}.geometricBounds.map(n => Math.round(n * 100) / 100); }
+                catch (e) { return null; }
+                finally { vp.horizontalMeasurementUnits = h; vp.verticalMeasurementUnits = v; }
+            })()`;
+}

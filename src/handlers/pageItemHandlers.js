@@ -4,37 +4,39 @@
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
 import { colorResolverSnippet } from '../utils/colorUtils.js';
+import { strokeWeightValue, isNoStroke, NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
+import { pageSnippet, anyPageItemSnippet, itemLocationExpr } from '../utils/targetUtils.js';
+import { mmToPt, withPointsUnitsSnippet, boundsMmExpr } from '../utils/geometryUtils.js';
 
 export class PageItemHandlers {
     /**
      * Get information about a page item
      */
     static async getPageItemInfo(args) {
-        const { pageIndex, itemIndex } = args;
+        const { pageIndex, itemIndex, itemId } = args;
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
-            if (${itemIndex} < 0 || ${itemIndex} >= (page.allPageItems ? page.allPageItems.length : 0)) return { success: false, error: 'Page item index out of range' };
-            const item = page.allPageItems[${itemIndex}];
-            let type = 'Unknown';
-            try { type = item.constructor?.name || 'Unknown'; } catch(e) {}
+            ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
             let fillColorName = 'None';
             let strokeColorName = 'None';
             try { fillColorName = item.fillColor ? item.fillColor.name : 'None'; } catch(e) {}
             try { strokeColorName = item.strokeColor ? item.strokeColor.name : 'None'; } catch(e) {}
             let strokeWeight = 0;
             try { strokeWeight = item.strokeWeight; } catch(e) {}
+            let parentType = null;
+            try { parentType = item.parent.constructorName; } catch(e) {}
             return {
                 success: true,
-                type,
+                type: item.constructorName,
                 name: item.name || 'Unnamed',
-                id: item.id,
+                ...${itemLocationExpr('item')},
+                parentType,
                 visible: item.visible,
                 locked: item.locked,
-                geometricBounds: item.geometricBounds,
+                layer: (() => { try { return item.itemLayer.name; } catch(e) { return null; } })(),
+                geometricBoundsMm: ${boundsMmExpr('item')},
                 fillColorName,
                 strokeColorName,
                 strokeWeight
@@ -51,24 +53,19 @@ export class PageItemHandlers {
      * Select a page item
      */
     static async selectPageItem(args) {
-        const { pageIndex, itemIndex, existingSelection = 'REPLACE_WITH' } = args;
+        const { pageIndex, itemIndex, itemId, existingSelection = 'REPLACE_WITH' } = args;
 
-        const selectionMap = {
-            REPLACE_WITH: 'replaceWith',
-            ADD_TO: 'addTo'
-        };
-        const uxpSelection = selectionMap[existingSelection] || 'replaceWith';
+        if (!['REPLACE_WITH', 'ADD_TO', 'REMOVE_FROM'].includes(existingSelection)) {
+            return formatErrorResponse('existingSelection must be REPLACE_WITH, ADD_TO or REMOVE_FROM', "Select Page Item");
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
-            if (${itemIndex} < 0 || ${itemIndex} >= (page.allPageItems ? page.allPageItems.length : 0)) return { success: false, error: 'Page item index out of range' };
+            ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
             const { SelectionOptions } = require('indesign');
-            const item = page.allPageItems[${itemIndex}];
-            item.select(SelectionOptions[${JSON.stringify(uxpSelection)}]);
-            return { success: true, id: item.id };
+            item.select(SelectionOptions.${existingSelection});
+            return { success: true, ...${itemLocationExpr('item')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -78,20 +75,20 @@ export class PageItemHandlers {
     }
 
     /**
-     * Move a page item
+     * Move a page item: its top-left corner goes to x, y (mm, from the ruler origin).
      */
     static async movePageItem(args) {
-        const { pageIndex, itemIndex, x, y } = args;
+        const { pageIndex, itemIndex, itemId, x, y } = args;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+            return formatErrorResponse('x and y must be numbers in mm', "Move Page Item");
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
-            if (${itemIndex} < 0 || ${itemIndex} >= (page.allPageItems ? page.allPageItems.length : 0)) return { success: false, error: 'Page item index out of range' };
-            const item = page.allPageItems[${itemIndex}];
-            item.move([${x}, ${y}]);
-            return { success: true, id: item.id, geometricBounds: item.geometricBounds };
+            ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
+            ${withPointsUnitsSnippet(`item.move([${mmToPt(x)}, ${mmToPt(y)}]);`)}
+            return { success: true, ...${itemLocationExpr('item')}, geometricBoundsMm: ${boundsMmExpr('item')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -101,34 +98,28 @@ export class PageItemHandlers {
     }
 
     /**
-     * Resize a page item
+     * Resize a page item to width x height (mm) around an anchor point.
      */
     static async resizePageItem(args) {
-        const { pageIndex, itemIndex, width, height, anchorPoint = 'CENTER_ANCHOR' } = args;
+        const { pageIndex, itemIndex, itemId, width, height, anchorPoint = 'CENTER_ANCHOR' } = args;
 
-        const anchorMap = {
-            CENTER_ANCHOR: 'centerAnchor',
-            TOP_LEFT_ANCHOR: 'topLeftAnchor',
-            TOP_CENTER_ANCHOR: 'topCenterAnchor',
-            TOP_RIGHT_ANCHOR: 'topRightAnchor',
-            LEFT_CENTER_ANCHOR: 'leftCenterAnchor',
-            RIGHT_CENTER_ANCHOR: 'rightCenterAnchor',
-            BOTTOM_LEFT_ANCHOR: 'bottomLeftAnchor',
-            BOTTOM_CENTER_ANCHOR: 'bottomCenterAnchor',
-            BOTTOM_RIGHT_ANCHOR: 'bottomRightAnchor'
-        };
-        const uxpAnchor = anchorMap[anchorPoint] || 'centerAnchor';
+        const anchors = ['CENTER_ANCHOR', 'TOP_LEFT_ANCHOR', 'TOP_CENTER_ANCHOR', 'TOP_RIGHT_ANCHOR', 'LEFT_CENTER_ANCHOR',
+            'RIGHT_CENTER_ANCHOR', 'BOTTOM_LEFT_ANCHOR', 'BOTTOM_CENTER_ANCHOR', 'BOTTOM_RIGHT_ANCHOR'];
+        if (!anchors.includes(anchorPoint)) {
+            return formatErrorResponse('anchorPoint must be one of: ' + anchors.join(', '), "Resize Page Item");
+        }
+        if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) {
+            return formatErrorResponse('width and height must be positive numbers in mm', "Resize Page Item");
+        }
 
+        // Inner coordinates measure the item itself (also when rotated) and are always in points.
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
-            if (${itemIndex} < 0 || ${itemIndex} >= (page.allPageItems ? page.allPageItems.length : 0)) return { success: false, error: 'Page item index out of range' };
+            ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
             const { CoordinateSpaces, AnchorPoint, ResizeMethods } = require('indesign');
-            const item = page.allPageItems[${itemIndex}];
-            item.resize(CoordinateSpaces.pasteboardCoordinates, AnchorPoint.${uxpAnchor}, ResizeMethods.replacingCurrentDimensionsWith, [${width}, ${height}]);
-            return { success: true, id: item.id, geometricBounds: item.geometricBounds };
+            item.resize(CoordinateSpaces.INNER_COORDINATES, AnchorPoint.${anchorPoint}, ResizeMethods.REPLACING_CURRENT_DIMENSIONS_WITH, [${mmToPt(width)}, ${mmToPt(height)}]);
+            return { success: true, ...${itemLocationExpr('item')}, geometricBoundsMm: ${boundsMmExpr('item')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -141,29 +132,45 @@ export class PageItemHandlers {
      * Set page item properties
      */
     static async setPageItemProperties(args) {
-        const { pageIndex, itemIndex, fillColor, strokeColor, strokeWeight, visible, locked } = args;
+        const { pageIndex, itemIndex, itemId, fillColor, strokeColor, strokeWeight, visible, locked } = args;
+        let weight = null;
+        if (strokeWeight !== undefined && strokeWeight !== null) {
+            const w = strokeWeightValue(strokeWeight);
+            if (w.error) return formatErrorResponse(w.error, "Set Page Item Properties");
+            weight = w.value;
+        }
+        for (const [name, value] of [['visible', visible], ['locked', locked]]) {
+            if (value !== undefined && value !== null && typeof value !== 'boolean') {
+                return formatErrorResponse(`${name} must be true or false`, "Set Page Item Properties");
+            }
+        }
+        const strokeNone = isNoStroke(strokeColor);
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
-            if (${itemIndex} < 0 || ${itemIndex} >= (page.allPageItems ? page.allPageItems.length : 0)) return { success: false, error: 'Page item index out of range' };
-            const item = page.allPageItems[${itemIndex}];
+            ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
             ${fillColor != null ? colorResolverSnippet('_fillColor', fillColor) : ''}
-            ${fillColor != null ? 'if (_fillColor) item.fillColor = _fillColor;' : ''}
-            ${strokeColor != null ? colorResolverSnippet('_strokeColor', strokeColor) : ''}
-            ${strokeColor != null ? 'if (_strokeColor) item.strokeColor = _strokeColor;' : ''}
-            if (${strokeWeight} !== null && ${strokeWeight} !== undefined) {
-                item.strokeWeight = ${strokeWeight};
+            ${fillColor != null ? `if (!_fillColor) return { success: false, error: 'Fill color not found: ' + ${JSON.stringify(fillColor)} };` : ''}
+            ${strokeColor != null && !strokeNone ? `${colorResolverSnippet('_strokeColor', strokeColor)}
+            if (!_strokeColor) return { success: false, error: 'Stroke color not found: ' + ${JSON.stringify(strokeColor)} };` : ''}
+            // A weight on an item without a stroke colour would make InDesign add the
+            // default colour (issue #6): refuse it before changing anything.
+            const _weight = ${JSON.stringify(weight)};
+            const _hasStroke = (() => { try { return item.strokeColor && item.strokeColor.name !== 'None'; } catch (e) { return false; } })();
+            if (_weight !== null && ${strokeColor == null || strokeNone} && !_hasStroke) {
+                return { success: false, error: 'The item has no stroke: give strokeColor together with strokeWeight' };
             }
-            if (${visible} !== null && ${visible} !== undefined) {
-                item.visible = ${visible};
-            }
-            if (${locked} !== null && ${locked} !== undefined) {
-                item.locked = ${locked};
-            }
-            return { success: true, id: item.id };
+            ${fillColor != null ? 'item.fillColor = _fillColor;' : ''}
+            ${strokeNone ? `item.strokeColor = ${NONE_SWATCH_EXPR};` : ''}
+            ${strokeColor != null && !strokeNone ? 'item.strokeColor = _strokeColor;' : ''}
+            if (_weight !== null && ${!strokeNone}) item.strokeWeight = _weight;
+            const _failed = [];
+            ${typeof visible === 'boolean' ? `try { item.visible = ${visible}; } catch (e) { _failed.push('visible: ' + e.message); }` : ''}
+            // InDesign refuses locked on items inside a group: lock the group instead.
+            ${typeof locked === 'boolean' ? `try { item.locked = ${locked}; } catch (e) { _failed.push('locked: ' + e.message + (item.parent.constructorName === 'Group' ? ' (the item is inside a group: lock the group, itemId ' + item.parent.id + ')' : '')); }` : ''}
+            if (_failed.length) return { success: false, error: 'Not applied: ' + _failed.join('; ') };
+            return { success: true, ...${itemLocationExpr('item')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -173,21 +180,21 @@ export class PageItemHandlers {
     }
 
     /**
-     * Duplicate a page item
+     * Duplicate a page item; the copy's top-left corner goes to x, y (mm).
      */
     static async duplicatePageItem(args) {
-        const { pageIndex, itemIndex, x, y } = args;
+        const { pageIndex, itemIndex, itemId, x, y } = args;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+            return formatErrorResponse('x and y must be numbers in mm', "Duplicate Page Item");
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
-            if (${itemIndex} < 0 || ${itemIndex} >= (page.allPageItems ? page.allPageItems.length : 0)) return { success: false, error: 'Page item index out of range' };
-            const item = page.allPageItems[${itemIndex}];
+            ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
             const newItem = item.duplicate();
-            newItem.move([${x}, ${y}]);
-            return { success: true, id: newItem.id, geometricBounds: newItem.geometricBounds };
+            ${withPointsUnitsSnippet(`newItem.move([${mmToPt(x)}, ${mmToPt(y)}]);`)}
+            return { success: true, sourceItemId: item.id, ...${itemLocationExpr('newItem')}, geometricBoundsMm: ${boundsMmExpr('newItem')} };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -200,18 +207,15 @@ export class PageItemHandlers {
      * Delete a page item
      */
     static async deletePageItem(args) {
-        const { pageIndex, itemIndex } = args;
+        const { pageIndex, itemIndex, itemId } = args;
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
-            if (${itemIndex} < 0 || ${itemIndex} >= (page.allPageItems ? page.allPageItems.length : 0)) return { success: false, error: 'Page item index out of range' };
-            const item = page.allPageItems[${itemIndex}];
-            const id = item.id;
+            ${anyPageItemSnippet('item', { itemId, pageIndex, itemIndex })}
+            const deleted = { deletedId: item.id, type: item.constructorName, ...${itemLocationExpr('item')} };
             item.remove();
-            return { success: true, deletedId: id };
+            return { success: true, ...deleted };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);
@@ -221,32 +225,33 @@ export class PageItemHandlers {
     }
 
     /**
-     * List all page items on a page
+     * List all page items on a page, including items inside groups and frames.
      */
     static async listPageItems(args) {
-        const { pageIndex } = args;
+        const { pageIndex = 0 } = args;
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
-            if (${pageIndex} < 0 || ${pageIndex} >= doc.pages.length) return { success: false, error: 'Page index out of range' };
-            const page = doc.pages.item(${pageIndex});
+            ${pageSnippet(pageIndex)}
+            const all = page.allPageItems;
             const items = [];
-            for (let i = 0; i < (page.allPageItems ? page.allPageItems.length : 0); i++) {
-                const item = page.allPageItems[i];
-                let type = 'Unknown';
-                try { type = item.constructor?.name || 'Unknown'; } catch(e) {}
+            for (let i = 0; i < all.length; i++) {
+                const item = all[i];
+                let parentId = null;
+                try { const p = item.parent; if (p && p.constructorName !== 'Spread' && p.constructorName !== 'Page') parentId = p.id; } catch(e) {}
                 items.push({
                     index: i,
-                    type,
+                    itemId: item.id,
+                    type: item.constructorName,
                     name: item.name || 'Unnamed',
-                    id: item.id,
+                    parentId,
                     visible: item.visible,
                     locked: item.locked,
-                    geometricBounds: item.geometricBounds
+                    geometricBoundsMm: ${boundsMmExpr('item')}
                 });
             }
-            return { success: true, items, count: items.length, pageIndex: ${pageIndex} };
+            return { success: true, pageIndex: _pageIndex, pageName: page.name, count: items.length, items };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);

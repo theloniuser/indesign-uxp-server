@@ -3,15 +3,23 @@
  */
 import { ScriptExecutor } from '../core/scriptExecutor.js';
 import { formatResponse, formatErrorResponse } from '../utils/stringUtils.js';
-import { colorResolverSnippet } from '../utils/colorUtils.js';
-import { mmToPt, withPointsUnitsSnippet } from '../utils/geometryUtils.js';
+import { colorResolverSnippet, uiColorExpr } from '../utils/colorUtils.js';
+import { mmToPt, withPointsUnitsSnippet, measurement } from '../utils/geometryUtils.js';
+import { strokeWeightValue, resolveStrokeSnippet, applyStrokeSnippet, NONE_SWATCH_EXPR } from '../utils/strokeUtils.js';
 
 export class MasterSpreadHandlers {
     /**
      * Create a master spread
      */
     static async createMasterSpread(args) {
-        const { name, namePrefix, baseName, showMasterItems = true } = args;
+        const { name, namePrefix, baseName, showMasterItems = true, pageColor } = args;
+
+        let pageColorExpr = null;
+        if (pageColor !== undefined) {
+            const c = uiColorExpr(pageColor);
+            if (c.error) return formatErrorResponse('pageColor: ' + c.error, "Create Master Spread");
+            pageColorExpr = c.expr;
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
@@ -21,11 +29,14 @@ export class MasterSpreadHandlers {
             if (${JSON.stringify(name)} !== undefined) masterSpread.baseName = ${JSON.stringify(name)};
             if (${JSON.stringify(namePrefix)} !== undefined) masterSpread.namePrefix = ${JSON.stringify(namePrefix)};
             if (${JSON.stringify(baseName)} !== undefined) masterSpread.baseName = ${JSON.stringify(baseName)};
+            ${pageColorExpr ? `try { masterSpread.pageColor = ${pageColorExpr}; }
+            catch (e) { masterSpread.remove(); return { success: false, error: 'pageColor: ' + e.message }; }` : ''}
             return {
                 success: true,
                 name: masterSpread.name,
                 namePrefix: masterSpread.namePrefix,
                 baseName: masterSpread.baseName,
+                pageColor: Array.isArray(masterSpread.pageColor) ? masterSpread.pageColor : String(masterSpread.pageColor),
                 id: masterSpread.id
             };
         `;
@@ -183,14 +194,26 @@ export class MasterSpreadHandlers {
             height,
             fontSize = 12,
             fontFamily = "Arial",
-            fontStyle = "Normal",
-            alignment = "LEFT_ALIGN"
+            fontStyle,
+            textColor,
+            alignment = "LEFT_ALIGN",
+            isPrimaryTextFrame = false
         } = args;
+
+        // A primary text frame must stay empty: InDesign drops the primary status as
+        // soon as the frame gets text, because document text flows into it.
+        if (isPrimaryTextFrame && content) {
+            return formatErrorResponse('A primary text frame must be empty: omit content when isPrimaryTextFrame is true', "Create Master Text Frame");
+        }
+        if (!isPrimaryTextFrame && (typeof content !== 'string' || content === '')) {
+            return formatErrorResponse('content is required unless isPrimaryTextFrame is true', "Create Master Text Frame");
+        }
 
         const alignmentMap = {
             LEFT_ALIGN: 'leftAlign',
             CENTER_ALIGN: 'centerAlign',
             RIGHT_ALIGN: 'rightAlign',
+            JUSTIFY: 'fullyJustified',
             FULLY_JUSTIFIED: 'fullyJustified'
         };
         const uxpAlignment = alignmentMap[alignment] || 'leftAlign';
@@ -208,15 +231,23 @@ export class MasterSpreadHandlers {
             const page = masterSpread.pages.item(0);
             const textFrame = page.textFrames.add();
             ${withPointsUnitsSnippet(`textFrame.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
-            textFrame.contents = ${JSON.stringify(content)};
+            textFrame.strokeColor = ${NONE_SWATCH_EXPR}; // no inherited document stroke (issue #6)
+            const notes = [];
+            ${isPrimaryTextFrame ? `try { masterSpread.primaryTextFrame = textFrame; } catch(e) { notes.push('not set as primary text frame: ' + e.message); }` : ''}
+            ${content ? `textFrame.contents = ${JSON.stringify(content)};` : ""}
             textFrame.texts.item(0).pointSize = ${fontSize};
             try { textFrame.texts.item(0).appliedFont = app.fonts.itemByName(${JSON.stringify(fontFamily)}); } catch(e) {}
-            textFrame.texts.item(0).fontStyle = ${JSON.stringify(fontStyle)};
+            ${fontStyle ? `try { textFrame.texts.item(0).fontStyle = ${JSON.stringify(fontStyle)}; } catch(e) { notes.push('font style not applied: ' + e.message); }` : ''}
             textFrame.texts.item(0).justification = Justification.${uxpAlignment};
+            ${textColor ? `${colorResolverSnippet('_textColor', textColor)}
+            if (_textColor) textFrame.texts.item(0).fillColor = _textColor;
+            else notes.push('text color not found: ' + ${JSON.stringify(textColor)});` : ''}
             return {
                 success: true,
                 id: textFrame.id,
-                geometricBounds: textFrame.geometricBounds
+                geometricBounds: textFrame.geometricBounds,
+                primaryTextFrame: ${isPrimaryTextFrame ? 'masterSpread.primaryTextFrame && masterSpread.primaryTextFrame.id === textFrame.id' : 'false'},
+                notes
             };
         `;
 
@@ -237,9 +268,16 @@ export class MasterSpreadHandlers {
             width,
             height,
             fillColor = "[None]",
-            strokeColor = "[Black]",
-            strokeWeight = 1
+            strokeColor,
+            strokeWidth,
+            strokeWeight,   // older name, still accepted
+            cornerRadius = 0
         } = args;
+        const stroke = strokeWeightValue(strokeWidth ?? strokeWeight ?? 1);
+        if (stroke.error) return formatErrorResponse(stroke.error, "Create Master Rectangle");
+        if (typeof cornerRadius !== 'number' || cornerRadius < 0) {
+            return formatErrorResponse('cornerRadius must be a number of mm >= 0', "Create Master Rectangle");
+        }
 
         const _xPt = mmToPt(x);
         const _yPt = mmToPt(y);
@@ -252,13 +290,18 @@ export class MasterSpreadHandlers {
             const masterSpread = doc.masterSpreads.itemByName(${JSON.stringify(masterName)});
             if (!masterSpread.isValid) return { success: false, error: 'Master spread not found: ' + ${JSON.stringify(masterName)} };
             const page = masterSpread.pages.item(0);
+            ${resolveStrokeSnippet('_stroke', strokeColor)}
             const rectangle = page.rectangles.add();
             ${withPointsUnitsSnippet(`rectangle.geometricBounds = [${_yPt}, ${_xPt}, ${_y2Pt}, ${_x2Pt}];`)}
             ${colorResolverSnippet('_fillColor', fillColor)}
             if (_fillColor) rectangle.fillColor = _fillColor;
-            ${colorResolverSnippet('_strokeColor', strokeColor)}
-            if (_strokeColor) rectangle.strokeColor = _strokeColor;
-            rectangle.strokeWeight = ${strokeWeight};
+            ${applyStrokeSnippet('rectangle', '_stroke', stroke.value)}
+            ${cornerRadius > 0 ? `
+            const { CornerOptions } = require('indesign');
+            for (const corner of ['topLeft', 'topRight', 'bottomLeft', 'bottomRight']) {
+                rectangle[corner + 'CornerOption'] = CornerOptions.ROUNDED_CORNER;
+                rectangle[corner + 'CornerRadius'] = ${JSON.stringify(cornerRadius + 'mm')};
+            }` : ''}
             return {
                 success: true,
                 id: rectangle.id,
@@ -282,18 +325,45 @@ export class MasterSpreadHandlers {
             numberOfColumns = 0,
             rowGutter,
             columnGutter,
-            guideColor = '[0, 0, 255]',
-            fitMargins = false,
-            removeExisting = false
+            guideColor = 'BLUE',
+            fitMargins = true,
+            removeExisting = false,
+            layerName
         } = args;
+
+        if (!Number.isInteger(numberOfRows) || !Number.isInteger(numberOfColumns) || numberOfRows < 0 || numberOfColumns < 0) {
+            return formatErrorResponse('numberOfRows and numberOfColumns must be integers >= 0', "Create Master Guides");
+        }
+        const color = uiColorExpr(guideColor);
+        if (color.error) return formatErrorResponse('guideColor: ' + color.error, "Create Master Guides");
+        const gutter = (name, value) => {
+            const m = measurement(value ?? 5);
+            if (m.error) throw new Error(name + ': ' + m.error);
+            return m.value;
+        };
+        let rowGutterValue, columnGutterValue;
+        try {
+            rowGutterValue = gutter('rowGutter', rowGutter);
+            columnGutterValue = gutter('columnGutter', columnGutter);
+        } catch (e) {
+            return formatErrorResponse(e.message, "Create Master Guides");
+        }
 
         const code = `
             if (app.documents.length === 0) return { success: false, error: 'No document open' };
             const doc = app.activeDocument;
             const masterSpread = doc.masterSpreads.itemByName(${JSON.stringify(masterName)});
             if (!masterSpread.isValid) return { success: false, error: 'Master spread not found: ' + ${JSON.stringify(masterName)} };
-            masterSpread.createGuides(${numberOfRows}, ${numberOfColumns}, ${JSON.stringify(rowGutter || '')}, ${JSON.stringify(columnGutter || '')}, ${guideColor}, ${fitMargins}, ${removeExisting});
-            return { success: true, masterName: masterSpread.name, rows: ${numberOfRows}, columns: ${numberOfColumns} };
+            const layerName = ${JSON.stringify(layerName ?? null)};
+            let layer;
+            if (layerName !== null) {
+                layer = doc.layers.itemByName(layerName);
+                if (!layer.isValid) return { success: false, error: 'Layer not found: ' + layerName };
+            }
+            const guideArgs = [${numberOfRows}, ${numberOfColumns}, ${JSON.stringify(rowGutterValue)}, ${JSON.stringify(columnGutterValue)}, ${color.expr}, ${fitMargins === true}, ${removeExisting === true}];
+            if (layer) guideArgs.push(layer);
+            masterSpread.createGuides(...guideArgs);
+            return { success: true, masterName: masterSpread.name, rows: ${numberOfRows}, columns: ${numberOfColumns}, guides: masterSpread.guides.length, layer: layerName };
         `;
 
         const result = await ScriptExecutor.executeViaUXP(code);

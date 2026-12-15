@@ -14,7 +14,7 @@ export const masterSpreadToolDefinitions = [
                 name: { type: 'string', description: 'Master spread name' },
                 baseName: { type: 'string', description: 'Base name for the master spread' },
                 namePrefix: { type: 'string', description: 'Name prefix for the master spread' },
-                pageColor: { type: 'string', description: 'Page color (RGB values as comma-separated string or UI color name)' },
+                pageColor: { type: 'string', description: 'Color of the master in the Pages panel: a UI color name (e.g. LIGHT_BLUE), "#RRGGBB" or "r,g,b"' },
                 showMasterItems: { type: 'boolean', description: 'Show master items on document pages', default: true },
             },
             required: ['name'],
@@ -31,9 +31,9 @@ export const masterSpreadToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                name: { type: 'string', description: 'Master spread name to delete' },
+                masterIndex: { type: 'number', description: 'Master spread index (0-based, as returned by list_master_spreads)' },
             },
-            required: ['name'],
+            required: ['masterIndex'],
         },
     },
     {
@@ -42,11 +42,11 @@ export const masterSpreadToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                name: { type: 'string', description: 'Master spread name to duplicate' },
-                newName: { type: 'string', description: 'Name for the duplicated master spread' },
+                masterIndex: { type: 'number', description: 'Master spread index to duplicate (0-based)' },
                 position: { type: 'string', enum: ['AT_END', 'AT_BEGINNING', 'BEFORE', 'AFTER'], default: 'AT_END' },
+                referenceMaster: { type: 'number', description: 'Reference master spread index (for BEFORE/AFTER)' },
             },
-            required: ['name', 'newName'],
+            required: ['masterIndex'],
         },
     },
     {
@@ -68,18 +68,19 @@ export const masterSpreadToolDefinitions = [
             type: 'object',
             properties: {
                 masterName: { type: 'string', description: 'Master spread name' },
-                content: { type: 'string', description: 'Text content for the frame' },
+                content: { type: 'string', description: 'Text content for the frame. Required unless isPrimaryTextFrame is true.' },
                 x: { type: 'number', description: 'X position in mm', default: 10 },
                 y: { type: 'number', description: 'Y position in mm', default: 10 },
                 width: { type: 'number', description: 'Width in mm', default: 100 },
                 height: { type: 'number', description: 'Height in mm', default: 50 },
                 fontSize: { type: 'number', description: 'Font size in points', default: 12 },
                 fontFamily: { type: 'string', description: 'Font family name', default: 'Helvetica Neue' },
-                textColor: { type: 'string', description: 'Text color (RGB hex or name)', default: 'Black' },
+                textColor: { type: 'string', description: 'Text color: a swatch name or "#RRGGBB"' },
+                fontStyle: { type: 'string', description: 'Font style, e.g. "Bold". Omit to keep the font\'s default style.' },
                 alignment: { type: 'string', enum: ['LEFT_ALIGN', 'CENTER_ALIGN', 'RIGHT_ALIGN', 'JUSTIFY'], default: 'LEFT_ALIGN' },
-                isPrimaryTextFrame: { type: 'boolean', description: 'Set as primary text frame', default: false },
+                isPrimaryTextFrame: { type: 'boolean', description: 'Make this the (empty) primary text frame of the master, into which document text flows. Cannot be combined with content.', default: false },
             },
-            required: ['masterName', 'content'],
+            required: ['masterName'],
         },
     },
     {
@@ -94,8 +95,8 @@ export const masterSpreadToolDefinitions = [
                 width: { type: 'number', description: 'Width in mm' },
                 height: { type: 'number', description: 'Height in mm' },
                 fillColor: { type: 'string', description: 'Fill color (RGB hex or swatch name)' },
-                strokeColor: { type: 'string', description: 'Stroke color' },
-                strokeWidth: { type: 'number', description: 'Stroke width in points', default: 1 },
+                strokeColor: { type: 'string', description: 'Stroke color: swatch name or "#RRGGBB". Omit, or use "None", for no stroke; the document default stroke is never used.' },
+                strokeWidth: { type: ['number', 'string'], description: 'Stroke weight: points as a number, or a string with units (e.g. "0.5pt", "0.25mm"). Used only with strokeColor.', default: 1 },
                 cornerRadius: { type: 'number', description: 'Corner radius in mm', default: 0 },
             },
             required: ['masterName', 'x', 'y', 'width', 'height'],
@@ -112,10 +113,10 @@ export const masterSpreadToolDefinitions = [
                 numberOfColumns: { type: 'number', description: 'Number of columns', default: 0 },
                 rowGutter: { type: 'number', description: 'Row gutter in mm', default: 5 },
                 columnGutter: { type: 'number', description: 'Column gutter in mm', default: 5 },
-                guideColor: { type: 'string', description: 'Guide color (RGB values as comma-separated string or UI color name)', default: 'BLUE' },
+                guideColor: { type: 'string', description: 'Guide color: a UI color name (e.g. BLUE), "#RRGGBB" or "r,g,b"', default: 'BLUE' },
                 fitMargins: { type: 'boolean', description: 'Fit guides to margins', default: true },
                 removeExisting: { type: 'boolean', description: 'Remove existing guides', default: false },
-                layerName: { type: 'string', description: 'Layer name to create guides on' },
+                layerName: { type: 'string', description: 'Name of an existing layer to put the guides on' },
             },
             required: ['masterName'],
         },
@@ -126,33 +127,9 @@ export const masterSpreadToolDefinitions = [
         inputSchema: {
             type: 'object',
             properties: {
-                name: { type: 'string', description: 'Master spread name' },
+                masterIndex: { type: 'number', description: 'Master spread index (0-based)' },
             },
-            required: ['name'],
-        },
-    },
-    {
-        name: 'detach_master_items',
-        description: 'Detach master page items from a page',
-        inputSchema: {
-            type: 'object',
-            properties: {
-                pageIndex: { type: 'number', description: 'Page index' },
-                itemIndex: { type: 'number', description: 'Master item index to detach (optional, detaches all if not specified)' },
-            },
-            required: ['pageIndex'],
-        },
-    },
-    {
-        name: 'remove_master_override',
-        description: 'Remove override from a master page item',
-        inputSchema: {
-            type: 'object',
-            properties: {
-                pageIndex: { type: 'number', description: 'Page index' },
-                itemIndex: { type: 'number', description: 'Master item index to remove override from' },
-            },
-            required: ['pageIndex', 'itemIndex'],
+            required: ['masterIndex'],
         },
     },
 ]; 
